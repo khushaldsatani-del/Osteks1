@@ -1,26 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
-import { UploadCloud, Image as ImageIcon, CircleHelp, Mail, X } from "lucide-react";
+import { UploadCloud, Image as ImageIcon, CircleHelp, Mail, X, Box } from "lucide-react";
 import { useTranslation } from "../../i18n/LanguageContext";
 import UploadInfoModal from "./UploadInfoModal";
 import ExtractionProgressToast from "../Extraction/ExtractionProgressToast";
 import { createExtractionProgress } from "../Extraction/extractionProgress";
 import { streamExtract, streamExtractEmail, ExtractionNetworkError } from "../Extraction/streamExtract";
+import { extractStep, expectedStepSeconds } from "./extractStep";
+import { uploadMode } from "./uploadMode";
+import { STEP_EXTENSIONS, collectUpload, extensionOf, nameList, needsUnpacking, originOf } from "./unpackFiles";
 import "./upload.css";
 
-const COMBINED_ACCEPT = ".pdf,.png,.jpg,.jpeg,.tif,.tiff,.eml,.msg";
-const DRAWING_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "tif", "tiff"];
-const EMAIL_EXTENSIONS = ["eml", "msg"];
-
-function extensionOf(file) {
-  return file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
-}
+const COMBINED_ACCEPT = ".pdf,.png,.jpg,.jpeg,.tif,.tiff,.eml,.msg,.step,.stp,.zip,.7z,.rar";
+// 3D CAD files: read on the server without AI (exact surface, weight,
+// thickness) - after the drawings / email of the same drop, so the part
+// numbers the AI read can pair them (see Documents.jsx's handleStepResult)
+const MAX_STEP_FILES = 15;
+const isStep = (file) => STEP_EXTENSIONS.includes(extensionOf(file.name));
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // One drop zone for both the drawing(s) and the related email — files are
-// sorted by extension, not by which slot they landed in. Up to 4 drawings
+// sorted by extension, not by which slot they landed in. Up to 8 drawings
 // can be picked/dropped in one go (`maxFiles`, from Documents.jsx's
 // remaining slot capacity) — they're still sent to the AI one at a time, in
 // order, exactly like a single upload always was (see processDrawingFiles
@@ -39,9 +41,17 @@ const UploadFile = ({
   onExtractionStart,
   onExtractionResult,
   onExtractionError,
+  onExtractionSkip,
   onBatchStart,
+  onStepBatch,
+  onStepResult,
+  onStepError,
+  onUploadDone,
+  onNotice,
+  // true while a confirmed upload runs (Work Place's "Clear all" waits)
+  onBusyChange,
   maxFiles = 3,
-  hasImageSource = false,
+  hasPartSource = false,
   emailFile,
   onEmailFileChange,
   emailStatus = "idle",
@@ -70,6 +80,8 @@ const UploadFile = ({
   // would become the calculation source. Replaced wholesale by picking/
   // dropping again before confirming, cleared entirely on Confirm or Cancel.
   const [pending, setPending] = useState(null);
+  // an email or ZIP file of the drop is being opened (before "Confirm")
+  const [unpacking, setUnpacking] = useState(false);
 
   // Drawings of the current batch whose extraction failed (e.g. a dropped
   // connection to the AI) - { file, index, total }. "Try again" sends each
@@ -97,6 +109,7 @@ const UploadFile = ({
       fileCount: run.total,
       fileName: run.fileName,
       stage: run.model.stage(),
+      ...(run.stageLabel ? { stageLabel: run.stageLabel, fileOfLabel: run.fileOfLabel } : {}),
       indeterminate: run.model.indeterminate(),
       ...extra,
     };
@@ -179,13 +192,57 @@ const UploadFile = ({
     }
   };
 
+  // STEP files one after another, after this drop's drawings / email.
+  // `withSources`: drawings or an email came in the same drop, so a STEP
+  // can pair with the part they filled. No AI - the progress card runs on
+  // the expected reading time (big files take ~30 s).
+  const processStepFiles = async (steps, withSources) => {
+    if (!steps.length) return;
+    onStepBatch?.(steps.length, { withSources });
+    for (let index = 0; index < steps.length; index += 1) {
+      const stepFile = steps[index];
+      setFile(stepFile);
+      setStatus("loading");
+      const started = Date.now();
+      const expected = expectedStepSeconds(stepFile.size);
+      const model = {
+        percent: () => 95 * (1 - Math.exp(-(Date.now() - started) / 1000 / expected)),
+        stage: () => "step",
+        indeterminate: () => false,
+      };
+      progressRef.current = {
+        model,
+        index,
+        total: steps.length,
+        fileName: stepFile.name,
+        stageLabel: t("offerBuilder.step.progress"),
+        // "STEP file 2 of 5" - not "Drawing 2 of 5"
+        fileOfLabel: t("offerBuilder.step.fileOf", { current: index + 1, total: steps.length }),
+      };
+      setToast(buildToast("running"));
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const data = await extractStep(stepFile);
+        setStatus("success");
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve(onStepResult?.(data, stepFile.name, index)).catch(() => {});
+        setToast(buildToast(index + 1 >= steps.length ? "done" : "running"));
+      } catch (error) {
+        const code = error?.code ?? "not_readable";
+        setStatus("error");
+        onStepError?.(code, { fileName: stepFile.name });
+        setToast(buildToast("error", { errorMessage: t(`offerBuilder.step.err.${code}`) }));
+      }
+    }
+  };
+
   // Email-only calculation source (no drawing uploaded for this offer) —
   // reuses the exact same onBatchStart/onExtractionStart/onExtractionResult
   // contract Documents.jsx already wired up for images, so its slot
   // assignment logic needs zero changes to also work here.
   //
   // Unlike drawings, the true part count isn't known until the single
-  // backend call actually returns (the email may describe 1-4 distinct
+  // backend call actually returns (the email may describe 1-8 distinct
   // components) — but that call itself can take a while (a full two-stage
   // AI pass over the email + every embedded image), and during that wait
   // the images path already shows its per-tab loading/ExtractionSteps
@@ -220,7 +277,15 @@ const UploadFile = ({
 
       const parts = data.parts;
       if (parts.length === 0) {
-        throw new Error(t("upload.errorNoEmailCalculationData"));
+        // No part with anything to fill in - the email is still the
+        // enquiry: it is stored and read for the customer (and any part it
+        // names) like an email next to other files, instead of being
+        // thrown away with its details.
+        onExtractionSkip?.(0);
+        setStatus("success");
+        model.finish();
+        setToast(buildToast("done"));
+        return "noParts";
       }
 
       if (parts.length > 1) {
@@ -255,6 +320,7 @@ const UploadFile = ({
       setStatus("success");
       model.finish();
       setToast(buildToast("done"));
+      return "parts";
     } catch (error) {
       const isNetworkError = error instanceof ExtractionNetworkError;
       const message = isNetworkError ? t("upload.errorBackendUnreachable") : error.message;
@@ -265,6 +331,7 @@ const UploadFile = ({
       // confirmPending) so a failed email-only upload can't leave its email
       // waiting to attach itself to whatever drawing is uploaded next.
       onEmailFileChange?.(null);
+      return "failed";
     }
   };
 
@@ -274,13 +341,12 @@ const UploadFile = ({
   // only when nothing usable was found at all, so an email-only drop
   // (staging ahead of the drawing) never looks like a failure. Drawings
   // beyond `maxFiles` are silently dropped — Documents.jsx already has no
-  // room left for them (at most 4 images per offer).
+  // room left for them (at most 8 images per offer).
   //
-  // An email dropped with no drawing in the same action would trigger
-  // calculation extraction from the email itself — but only when no image
-  // already exists for this offer (hasImageSource): once any drawing has
-  // been uploaded, images are the only calculation source and email stays
-  // reference/storage-only, even if it's added in a separate, later drop.
+  // Which way a drop goes is decided in uploadMode.js: the email is the
+  // offer's own source only when nothing else (drawing, STEP file) is in
+  // the drop or the offer; otherwise it is stored and read after the
+  // other files and fills the parts they made.
   //
   // Nothing here calls the AI — or stages the email — until Confirm. A
   // pick/drop only fills `pending` for review; confirmPending() below is
@@ -294,42 +360,71 @@ const UploadFile = ({
   // is an email dropped alongside an already-existing image source (last
   // branch): attaching it is pure storage, never an AI call, so there is
   // nothing to confirm there and it stages immediately as before.
-  const handleFiles = (fileList) => {
+  const handleFiles = async (fileList) => {
     const files = Array.from(fileList || []);
-    if (files.length === 0) return;
+    if (files.length === 0 || unpacking) return;
 
-    const drawings = files.filter((f) => DRAWING_EXTENSIONS.includes(extensionOf(f))).slice(0, Math.max(1, maxFiles));
-    const email = files.find((f) => EMAIL_EXTENSIONS.includes(extensionOf(f)));
-
-    if (drawings.length > 0) {
-      setPending({ mode: "drawings", drawings, email: email || null });
-    } else if (email && !hasImageSource) {
-      setPending({ mode: "emailOnly", drawings: [], email });
-    } else if (email) {
-      onEmailFileChange?.(email);
-    } else {
-      onExtractionError?.(t("upload.errorUnsupportedFile"), 0);
+    // ZIP files and the email's own files (attachments, pictures in its
+    // text, ZIP files in it) are opened first, so every drawing and STEP
+    // file is listed for "Confirm" and then read one at a time
+    setUnpacking(needsUnpacking(files));
+    let found;
+    try {
+      found = await collectUpload(files);
+    } finally {
+      setUnpacking(false);
     }
+
+    const problems = [...found.problems];
+    const room = Math.max(1, maxFiles);
+    const drawings = found.drawings.slice(0, room);
+    if (found.drawings.length > room) {
+      problems.push({ key: "unpack.tooManyDrawings", vars: { max: room, files: nameList(found.drawings.slice(room).map((f) => f.name)) } });
+    }
+    const steps = found.steps.slice(0, MAX_STEP_FILES);
+    if (found.steps.length > MAX_STEP_FILES) {
+      problems.push({ key: "unpack.tooManySteps", vars: { max: MAX_STEP_FILES, files: nameList(found.steps.slice(MAX_STEP_FILES).map((f) => f.name)) } });
+    }
+    if (problems.length) onNotice?.(problems);
+
+    const mode = uploadMode({ drawings, email: found.email, steps, hasPartSource });
+    if (mode) setPending({ mode, drawings, email: found.email, steps });
+    else if (!problems.length) onExtractionError?.(t("upload.errorUnsupportedFile"), 0);
   };
 
-  const confirmPending = () => {
+  const confirmPending = async () => {
     if (!pending) return;
-    const { mode, drawings, email } = pending;
+    const { mode, drawings, email, steps = [] } = pending;
     setPending(null);
-    if (mode === "drawings") {
-      if (email) onEmailFileChange?.(email);
-      processDrawingFiles(drawings);
-    } else if (mode === "emailOnly") {
-      // The email is the calculation source here, but it must ALSO be stored
-      // and linked to the first document it creates — that link is what the
-      // Mail column in All Documents reads. Staging it (exactly like an
-      // email dropped alongside drawings) is what lets Documents.jsx's
-      // handleExtractionResult attach it once slot 1's document exists;
-      // without this the email was extracted but never stored, so its Mail
-      // cell stayed "—". processEmailOnlyFile un-stages it again if the
-      // extraction fails.
-      onEmailFileChange?.(email);
-      processEmailOnlyFile(email);
+    onBusyChange?.(true);
+    try {
+      if (mode === "steps" || mode === "emailAttach") {
+        if (email) onEmailFileChange?.(email);
+        await processStepFiles(steps, false);
+        // the email of this drop is stored and read once the files are in
+        if (email) await onUploadDone?.({ email, requireRecord: false });
+      } else if (mode === "drawings") {
+        if (email) onEmailFileChange?.(email);
+        await processDrawingFiles(drawings);
+        await processStepFiles(steps, true);
+        // stored with the first drawing already, or (offer had a drawing
+        // before) now - never when every drawing of the drop failed
+        if (email) await onUploadDone?.({ email, requireRecord: true });
+      } else if (mode === "emailOnly") {
+        // The email is the calculation source here, but it must ALSO be stored
+        // and linked to the first document it creates — that link is what the
+        // Mail column in All Documents reads. Staging it (exactly like an
+        // email dropped alongside drawings) is what lets Documents.jsx's
+        // handleExtractionResult attach it once slot 1's document exists;
+        // without this the email was extracted but never stored, so its Mail
+        // cell stayed "—". processEmailOnlyFile un-stages it again if the
+        // extraction fails.
+        onEmailFileChange?.(email);
+        const outcome = await processEmailOnlyFile(email);
+        if (outcome === "noParts") await onUploadDone?.({ email, requireRecord: false });
+      }
+    } finally {
+      onBusyChange?.(false);
     }
   };
 
@@ -344,7 +439,15 @@ const UploadFile = ({
   // needs so the whole card can still fit within the height the Uploaded
   // Files table already stretches it to (see upload.css), rather than the
   // card growing taller than the table every time there's more to show.
-  const isCompactDropZone = Boolean(pending || file || emailFile);
+  const isCompactDropZone = Boolean(pending || file || emailFile || unpacking);
+
+  // "from the email" / "from parts.zip" next to a file that was inside one
+  const originText = (f) => {
+    const origin = originOf(f);
+    if (origin?.zip) return t("offerBuilder.unpack.fromZip", { file: origin.zip });
+    if (origin?.email) return t("offerBuilder.unpack.fromEmail");
+    return "";
+  };
 
   const handleInputChange = (event) => {
     handleFiles(event.target.files);
@@ -480,6 +583,8 @@ const UploadFile = ({
                 {t("upload.dropDescLine1")}
                 <br />
                 {t("upload.dropDescLine2")}
+                <br />
+                {t("offerBuilder.step.dropLine")}
               </div>
 
               {/* Browse Button */}
@@ -497,6 +602,13 @@ const UploadFile = ({
           )}
         </div>
 
+        {unpacking && (
+          <div className="upload-unpacking" role="status">
+            <span className="status-spinner" />
+            {t("offerBuilder.unpack.opening")}
+          </div>
+        )}
+
         {/* PENDING CONFIRMATION — shown after a pick/drop, before anything is
             sent to the AI. Replaced by the normal processing preview below
             the moment confirmPending() runs. */}
@@ -505,7 +617,7 @@ const UploadFile = ({
           <div className="upload-confirm-title">
             {t("upload.confirmTitle", {
               count:
-                pending.mode === "drawings" ? pending.drawings.length + (pending.email ? 1 : 0) : 1,
+                pending.drawings.length + (pending.email ? 1 : 0) + (pending.steps?.length ?? 0),
             })}
           </div>
 
@@ -516,6 +628,7 @@ const UploadFile = ({
                 <span className="upload-confirm-file-name" title={f.name}>
                   {f.name}
                 </span>
+                {originText(f) && <span className="upload-confirm-file-origin">{originText(f)}</span>}
                 <span className="upload-confirm-file-size">{formatFileSize(f.size)}</span>
               </li>
             ))}
@@ -523,7 +636,7 @@ const UploadFile = ({
                 calculation source itself) is listed here too — so
                 everything this Confirm click will act on is visible
                 up front, not just the drawings. */}
-            {(pending.mode === "drawings" && pending.email ? [pending.email] : pending.mode === "emailOnly" ? [pending.email] : []).map(
+            {(pending.email ? [pending.email] : []).map(
               (f) => (
                 <li className="upload-confirm-file-row" key={f.name}>
                   <Mail size={14} color="#14b8a6" />
@@ -534,6 +647,16 @@ const UploadFile = ({
                 </li>
               )
             )}
+            {(pending.steps ?? []).map((f, index) => (
+              <li className="upload-confirm-file-row" key={`step-${f.name}-${index}`}>
+                <Box size={14} color="#14b8a6" />
+                <span className="upload-confirm-file-name" title={f.name}>
+                  {f.name}
+                </span>
+                {originText(f) && <span className="upload-confirm-file-origin">{originText(f)}</span>}
+                <span className="upload-confirm-file-size">{formatFileSize(f.size)}</span>
+              </li>
+            ))}
           </ul>
         </div>
         )}
@@ -557,7 +680,7 @@ const UploadFile = ({
 
           {/* File Icon */}
           <div className="pdf-icon">
-            <ImageIcon size={20} color="#14b8a6" />
+            {isStep(file) ? <Box size={20} color="#14b8a6" /> : <ImageIcon size={20} color="#14b8a6" />}
           </div>
 
           {/* File Information */}

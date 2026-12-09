@@ -67,18 +67,19 @@ function toMicrometers(text) {
   return trimNumber(um);
 }
 
-// "330155.44 mm²", "0.33 m2", "3301,55 cm²" -> square millimeters.
+// "330155.44 mm²", "0.33 m2", "0.0547 m^2", "3301,55 cm²" -> square millimeters.
 // Source values can come from a drawing, an email body, or an embedded
 // image OCR pass — this only ever converts, it never invents a value: an
 // unrecognized/missing unit returns undefined, same as the other
 // converters above.
 function toSquareMillimeters(text) {
   if (!text) return undefined;
-  const match = text.replace(",", ".").match(/(-?\d+(?:\.\d+)?)\s*(mm²|mm2|cm²|cm2|m²|m2)/i);
+  // the AI sometimes writes "m^2" (seen on a Daimler drawing)
+  const match = text.replace(",", ".").match(/(-?\d+(?:\.\d+)?)\s*(mm²|mm\^?2|cm²|cm\^?2|m²|m\^?2)/i);
   if (!match) return undefined;
   const value = parseFloat(match[1]);
   if (Number.isNaN(value)) return undefined;
-  const unit = match[2].toLowerCase().replace("²", "2");
+  const unit = match[2].toLowerCase().replace("²", "2").replace("^", "");
   let mm2 = value;
   if (unit === "cm2") mm2 *= 100;
   else if (unit === "m2") mm2 *= 1_000_000;

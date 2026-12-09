@@ -6,6 +6,7 @@ import Segmented from "../common/Segmented";
 import { num } from "../../engine/format";
 import { useT } from "../../i18n/languageContext";
 import { isAutoSurface, surfaceFromWeight } from "../../state/autoSurface";
+import { stepTagged } from "../../state/stepParts";
 
 // The KTL part as one calm card: what the part is, its surface, how it is
 // coated, and the staff time - only what changes per part. Wage and time
@@ -18,6 +19,9 @@ const KtlPartForm = ({ part, result, settings, onChange }) => {
   const bad = (key) => !!result.invalid?.includes(key);
   const pcs = t("units.pcs");
   const fromWeight = surfaceFromWeight("ktl", part, settings);
+  // fields that still hold the value of the part's STEP file
+  const fromStep = stepTagged("ktl", part, settings);
+  const tag = (key) => (fromStep.has(key) ? t("step.tag") : undefined);
 
   return (
     <div className="form-card">
@@ -45,12 +49,13 @@ const KtlPartForm = ({ part, result, settings, onChange }) => {
           label={t("ktl.surface")}
           cell="B3"
           unit="mm²"
+          tag={tag("surfaceMm2")}
           value={part.surfaceMm2}
           onChange={set("surfaceMm2")} invalid={bad("surfaceMm2")}
           hint={`${num(result.areaM2, 4)} m²`}
         />
-        <Field label={t("ktl.weight")} cell="B4" unit="g" value={part.weightG} onChange={set("weightG")} invalid={bad("weightG")} />
-        <Field label={t("ktl.thickness")} cell="B14" unit="mm" value={part.thicknessMm} onChange={set("thicknessMm")} invalid={bad("thicknessMm")} />
+        <Field label={t("ktl.weight")} cell="B4" unit="g" value={part.weightG} onChange={set("weightG")} invalid={bad("weightG")} tag={tag("weightG")} />
+        <Field label={t("ktl.thickness")} cell="B14" unit="mm" value={part.thicknessMm} onChange={set("thicknessMm")} invalid={bad("thicknessMm")} tag={tag("thicknessMm")} />
       </FieldGroup>
 
       <FieldGroup title={t("box.process")} cols={4}>
@@ -72,17 +77,29 @@ const KtlPartForm = ({ part, result, settings, onChange }) => {
         <Field label={t("ktl.masking")} cell="B10" value={part.maskingPoints} onChange={set("maskingPoints")} invalid={bad("maskingPoints")} />
       </FieldGroup>
 
-      <FieldGroup title={t("box.staff")} cols={4}>
+      {/* "Zeit pro Warenträger" (F4) is set once in Kalkulationsvorgaben ->
+          KTL · Teilekalkulation (8 min) - it rarely changes per part (user's
+          decision, 2026-12-06). The calculation still reads it the same way. */}
+      <FieldGroup title={t("box.staff")} cols={3}>
         <Field label={t("ktl.loadMinutes")} cell="B11" unit="min" value={part.loadMinutes} onChange={set("loadMinutes")} invalid={bad("loadMinutes")} />
-        <Field label={t("ktl.workers")} cell="B12" value={part.workers} onChange={set("workers")} invalid={bad("workers")} />
-        <Field label={t("ktl.wage")} cell="B13" unit="€/h" value={part.wagePerHour ?? ""} placeholder={String(settings.wagePerHour)} onChange={set("wagePerHour")} invalid={bad("wagePerHour")} />
+        {/* 2 workers unless the user types another number - like the wage */}
         <Field
-          label={t("ktl.minutesPerCarrier")}
-          cell="F4"
-          unit="min"
-          value={part.minutesPerCarrier ?? ""}
-          placeholder={String(settings.minutesPerCarrier)}
-          onChange={set("minutesPerCarrier")} invalid={bad("minutesPerCarrier")}
+          label={t("ktl.workers")}
+          cell="B12"
+          value={part.workers === "" || part.workers == null ? settings.workers : part.workers}
+          onChange={set("workers")}
+          invalid={bad("workers")}
+        />
+        {/* shows the 32 €/h of Kalkulationsvorgaben as a real value; the
+            part keeps it empty (so the setting counts) until the user types
+            their own - only that typed value replaces it (user, 2026-12-06) */}
+        <Field
+          label={t("ktl.wage")}
+          cell="B13"
+          unit="€/h"
+          value={part.wagePerHour === "" || part.wagePerHour == null ? settings.wagePerHour : part.wagePerHour}
+          onChange={set("wagePerHour")}
+          invalid={bad("wagePerHour")}
         />
       </FieldGroup>
       {(result.missing?.includes("loadMinutes") || result.missing?.includes("workers")) && <p className="hint-line">{t("ktl.noStaff")}</p>}

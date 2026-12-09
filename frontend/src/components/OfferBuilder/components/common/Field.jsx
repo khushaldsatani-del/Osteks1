@@ -6,11 +6,16 @@ import NumberInput from "./NumberInput";
 // cluttering the form. A number field (the default) is a NumberInput:
 // written in the language's style (1,50,000 / 150.000) while typing,
 // handing on the plain number; text, date and read-only fields stay plain.
-const Field = ({ label, cell, unit, value, onChange, numeric = true, placeholder, hint, wide = false, readOnly = false, type, invalid = false }) => {
+// `tag`: a small source label after the field name ("STEP" when the value
+// came from the part's 3D file).
+const Field = ({ label, cell, unit, value, onChange, numeric = true, placeholder, hint, wide = false, readOnly = false, type, invalid = false, tag }) => {
   const asNumber = numeric && !readOnly && !type;
   return (
     <label className={`fld ${wide ? "fld--wide" : ""}`} title={cell ? `Excel: ${cell}` : undefined}>
-      <span className="fld-label">{label}</span>
+      <span className="fld-label">
+        {label}
+        {tag && <span className="fld-tag">{tag}</span>}
+      </span>
       <span className={`fld-box ${readOnly ? "is-readonly" : ""} ${invalid ? "is-invalid" : ""}`}>
         {asNumber ? (
           <NumberInput value={value} onChange={onChange} placeholder={placeholder} aria-invalid={invalid || undefined} />

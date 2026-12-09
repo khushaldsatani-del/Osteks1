@@ -331,3 +331,36 @@
 
   color: #262e3d;
 }
+
+/* The enquiry email's details under the drawing's - a line and its own
+   heading keep the two sources apart */
+.extraction-email {
+  margin: 4px 16px 14px;
+  padding-top: 12px;
+
+  border-top: 1px dashed #14b8a6;
+}
+
+.extraction-email-title {
+  margin: 0 0 6px;
+
+  font-size: 13px;
+
+  font-weight: 700;
+
+  color: #0f8a7c;
+}
+
+.extraction-email-status {
+  padding: 4px 2px;
+
+  font-size: 12.5px;
+
+  color: #667085;
+}
+
+.extraction-email .extraction-email-text {
+  max-height: none;
+
+  padding: 6px 2px;
+}

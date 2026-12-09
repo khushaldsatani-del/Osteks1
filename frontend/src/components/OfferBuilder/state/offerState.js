@@ -1,7 +1,10 @@
 import { DEFAULT_SETTINGS } from "../engine/defaults";
 import { todayIso } from "../engine/format";
 import { withAutoSurface } from "./autoSurface";
-import { matchEmailQuantities } from "./emailQuantities";
+import { matchEmailItems, matchEmailQuantities } from "./emailQuantities";
+import { stepFill, stepWeight, withStep } from "./stepParts";
+import { partFromExtraction } from "./fromExtraction";
+import { OTHER_PROCESS, syncTwins } from "./twinOffer";
 
 // One offer per process, each with its own parts, so switching KTL <-> Pulver
 // never loses what was typed in the other. The letter's texts are the
@@ -76,9 +79,10 @@ export const initialState = () => ({
 });
 
 // What links a part to Work Place's upload: its drawing's database row, the
-// AI extraction (status, file, text), the norm found for it and its Test
-// Report. A copied part is a new part without a drawing.
-export const LINK_KEYS = ["documentId", "extraction", "kbSpecification", "hasTestReport", "testReportId"];
+// AI extraction (status, file, text), the norm found for it, its Test
+// Report and its twin in the other offer (twinOffer.js). A copied part is
+// a new part without a drawing.
+export const LINK_KEYS = ["documentId", "extraction", "kbSpecification", "hasTestReport", "testReportId", "twinId", "twinSig"];
 
 const withoutLink = (part) => Object.fromEntries(Object.entries(part).filter(([key]) => !LINK_KEYS.includes(key)));
 
@@ -127,11 +131,46 @@ export const normalizeOffer = (process, raw) => {
   };
 };
 
+// A part's weight that still is its STEP weight follows a new material or
+// steel density (the STEP gives the volume, the weight depends on both).
+const followStepWeight = (process, before, after, settingsBefore, settingsAfter) => {
+  if (!after.step) return after;
+  const old = stepWeight(process, before, before.step ?? after.step, settingsBefore);
+  const now = stepWeight(process, after, after.step, settingsAfter);
+  if (old == null || now == null || Math.abs(Number(before.weightG) - Math.round(old * 10) / 10) > 1e-9) return after;
+  return { ...after, weightG: String(Math.round(now * 10) / 10) };
+};
+
+// What the enquiry email says about one part, into the fields that are
+// still empty (or at their starting value, like the 1 mm thickness).
+// Never over a value the part's drawing gave, its STEP file's geometry or
+// anything typed in - the email is the last source.
+const withEmailPart = (process, part, emailPart, settings, fileName) => {
+  const blank = emptyPartOf(process);
+  const fromEmail = partFromExtraction(process, emailPart.summary);
+  const fromDrawing =
+    part.extraction?.status === "success" && part.extraction.source !== "email" && part.extraction.summary
+      ? partFromExtraction(process, part.extraction.summary)
+      : {};
+  const owned = part.step ? Object.keys(stepFill(process, part, part.step, settings)) : [];
+  const isEmpty = (key) => !String(part[key] ?? "").trim() || part[key] === blank[key];
+  const fill = Object.fromEntries(
+    Object.entries(fromEmail).filter(
+      ([key, value]) => typeof value === "string" && value.trim() && !fromDrawing[key] && !owned.includes(key) && key in blank && isEmpty(key)
+    )
+  );
+  return withAutoSurface(process, { ...part, ...fill, emailExtraction: { summary: emailPart.summary, fileName } }, settings, fill);
+};
+
 // New settings for one process; a changed steel density moves every
-// surface that follows the weight.
+// surface that follows the weight, and every weight from a STEP file.
 const withSettings = (state, process, settings) => {
   const o = state.offers[process];
-  const parts = o.parts.map((p) => (p.surfaceAuto === true ? withAutoSurface(process, p, settings) : p));
+  const before = state.settings[process];
+  const parts = o.parts.map((p) => {
+    const next = followStepWeight(process, p, p, before, settings);
+    return next.surfaceAuto === true ? withAutoSurface(process, next, settings) : next;
+  });
   return { ...state, settings: { ...state.settings, [process]: settings }, offers: { ...state.offers, [process]: { ...o, parts } } };
 };
 
@@ -169,7 +208,9 @@ export function reducer(state, action) {
       const apply = (key) => (p) => {
         if (p.id !== action.id) return p;
         const changes = typeof action.changes === "function" ? action.changes(p) : action.changes;
-        return withAutoSurface(key, { ...p, ...changes }, state.settings[key], changes ?? {});
+        const settings = state.settings[key];
+        const next = changes && "material" in changes ? followStepWeight(key, p, { ...p, ...changes }, settings, settings) : { ...p, ...changes };
+        return withAutoSurface(key, next, settings, changes ?? {});
       };
       const offers = Object.fromEntries(Object.entries(state.offers).map(([key, o]) => [key, { ...o, parts: o.parts.map(apply(key)) }]));
       return { ...state, offers };
@@ -180,8 +221,53 @@ export function reducer(state, action) {
       const o = state.offers[action.process];
       const found = matchEmailQuantities(o.parts, action.quantities, { single: action.single });
       if (!found.size) return state;
-      const parts = o.parts.map((p) => (found.has(p.id) && !String(p.quantity ?? "").trim() ? { ...p, quantity: String(found.get(p.id)) } : p));
+      // `quantityFromEmail` lets the part's twin in the other offer take it too
+      const parts = o.parts.map((p) =>
+        found.has(p.id) && !String(p.quantity ?? "").trim() ? { ...p, quantity: String(found.get(p.id)), quantityFromEmail: found.get(p.id) } : p
+      );
       return { ...state, offers: { ...state.offers, [action.process]: { ...o, parts } } };
+    }
+    case "applyStep": {
+      // a STEP file's values into a part (by id in either offer), or into a
+      // new part behind the others when `id` is null
+      const process = action.process ?? state.process;
+      const o = state.offers[process];
+      const settings = state.settings[process];
+      const opts = { unassigned: !!action.unassigned };
+      if (!action.id) {
+        const part = withStep(process, { ...emptyPartOf(process), ...(action.partId ? { id: action.partId } : {}) }, action.step, settings, opts);
+        return { ...state, offers: { ...state.offers, [process]: { ...o, parts: [...o.parts, part] } } };
+      }
+      const parts = o.parts.map((p) => (p.id === action.id ? withStep(process, p, action.step, settings, opts) : p));
+      return { ...state, offers: { ...state.offers, [process]: { ...o, parts } } };
+    }
+    case "assignStep": {
+      // "Please assign": the STEP of part `from` goes into part `to`, and
+      // the STEP-only part it came in is removed
+      return updateOffer(state, (o) => {
+        const from = o.parts.find((p) => p.id === action.from);
+        if (!from?.step || !o.parts.some((p) => p.id === action.to)) return o;
+        const settings = state.settings[state.process];
+        const parts = o.parts
+          .filter((p) => p.id !== action.from)
+          .map((p) => (p.id === action.to ? withStep(state.process, p, from.step, settings) : p));
+        return { ...o, parts, selectedId: action.to };
+      });
+    }
+    case "keepStep":
+      return updateOffer(state, (o) => ({ ...o, parts: o.parts.map((p) => (p.id === action.id ? { ...p, stepUnassigned: false } : p)) }));
+    case "emailParts": {
+      // every part the enquiry email describes, into the part it clearly
+      // belongs to (emailQuantities.js); the others are kept for the panel
+      const o = state.offers[action.process];
+      const list = Array.isArray(action.emailParts) ? action.emailParts : [];
+      const items = list.map((e) => ({ name: e.partName, drawingNo: e.partNumber }));
+      const found = matchEmailItems(o.parts, items, { single: action.single });
+      const settings = state.settings[action.process];
+      const parts = o.parts.map((p) => (found.has(p.id) ? withEmailPart(action.process, p, list[found.get(p.id)], settings, action.fileName) : p));
+      const used = new Set(found.values());
+      const unmatched = list.filter((_, index) => !used.has(index)).map((e) => e.summary);
+      return { ...state, offers: { ...state.offers, [action.process]: { ...o, parts, emailInfo: { ...(o.emailInfo ?? {}), unmatched } } } };
     }
     case "addPart": {
       const part = action.part ?? emptyPartOf(state.process);
@@ -191,19 +277,32 @@ export function reducer(state, action) {
       // Work Place: empty parts for an upload batch, added behind the others
       // without moving the open tab
       return updateOffer(state, (o) => ({ ...o, parts: [...o.parts, ...action.parts] }));
-    case "load":
-      // "Open in Workspace": the stored offer replaces this process's offer;
-      // the other process starts empty, the settings stay as they are
+    case "load": {
+      // "Open in Workspace": the stored offer replaces this process's offer,
+      // and the other process's one when it was stored with it (else it
+      // starts empty and is filled from the uploads, twinOffer.js); the
+      // settings stay as they are
+      const other = OTHER_PROCESS[action.process];
       return {
         ...state,
         process: action.process,
-        offers: { ktl: emptyOffer("ktl"), pulver: emptyOffer("pulver"), [action.process]: normalizeOffer(action.process, action.offer) },
+        offers: {
+          ktl: emptyOffer("ktl"),
+          pulver: emptyOffer("pulver"),
+          [action.process]: normalizeOffer(action.process, action.offer),
+          ...(action.other ? { [other]: normalizeOffer(other, action.other) } : {}),
+        },
       };
+    }
+    case "syncTwins":
+      // what an upload brought into one offer, also into the other one
+      return syncTwins(state, { emptyPartOf, isUntouchedPart });
     case "duplicatePart":
       return updateOffer(state, (o) => {
         const src = o.parts.find((p) => p.id === action.id);
         if (!src) return o;
-        const copy = { ...withoutLink(src), id: newId(), name: src.name ? `${src.name} ${action.suffix}` : "" };
+        // a copy is the user's own part: it gets no twin in the other offer
+        const copy = { ...withoutLink(src), id: newId(), name: src.name ? `${src.name} ${action.suffix}` : "", twinId: null };
         const at = o.parts.indexOf(src) + 1;
         return { ...o, parts: [...o.parts.slice(0, at), copy, ...o.parts.slice(at)], selectedId: copy.id };
       });

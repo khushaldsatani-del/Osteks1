@@ -11,15 +11,18 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "7z-wasm": "^1.2.0",
     "docx": "^9.7.1",
     "exceljs": "^4.4.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.31.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router": "^7.18.5",
-    "recharts": "^3.10.1"
+    "recharts": "^3.10.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.17",

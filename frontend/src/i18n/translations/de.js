@@ -570,7 +570,7 @@ export default {
   upload: {
     title: "Datei hier hochladen",
     dropTitle: "Zeichnung(en) + E-Mail hier ablegen",
-    dropDescLine1: "Bis zu 4 Zeichnungen (PDF, PNG, JPG, TIFF)",
+    dropDescLine1: "Bis zu 8 Zeichnungen (PDF, PNG, JPG, TIFF)",
     dropDescLine2: "+ E-Mail (optional: .eml, .msg)",
     browseFiles: "Dateien durchsuchen",
     howUploadWorks: "So funktioniert der Upload",
@@ -609,19 +609,19 @@ export default {
     title: "So funktioniert der Upload",
     row1Title: "Eine Ablagezone, beide Dateien",
     row1Body:
-      "Legen Sie die technische(n) Zeichnung(en) und die zugehörige E-Mail zusammen oder nacheinander ab — sie werden automatisch nach Dateityp sortiert, separate Upload-Schaltflächen sind nicht nötig. Zeichnung (bis zu 4): PDF, PNG, JPG, JPEG, TIFF. E-Mail (optional): .eml, Outlook .msg.",
+      "Legen Sie die technische(n) Zeichnung(en) und die zugehörige E-Mail zusammen oder nacheinander ab — sie werden automatisch nach Dateityp sortiert, separate Upload-Schaltflächen sind nicht nötig. Zeichnung (bis zu 8): PDF, PNG, JPG, JPEG, TIFF. E-Mail (optional): .eml, Outlook .msg.",
     row2Title: "Nichts startet ohne Bestätigung",
     row2Body:
-      "Nach dem Auswählen oder Ablegen werden die Dateien zunächst nur zur Prüfung bereitgestellt — eine Liste der ausgewählten Dateien erscheint mit „Bestätigen & Verarbeitung starten“ und „Abbrechen“. Erst nach Klick auf Bestätigen wird etwas an die KI gesendet (oder eine E-Mail angehängt); Abbrechen verwirft die gesamte Auswahl, Zeichnungen und E-Mail gleichermaßen — nichts wird behalten.",
+      "Nach dem Auswählen oder Ablegen werden die Dateien zunächst nur zur Prüfung bereitgestellt — eine Liste der ausgewählten Dateien erscheint mit „Bestätigen & Verarbeitung starten“ und „Abbrechen“. Erst nach Klick auf Bestätigen wird etwas gelesen (oder eine E-Mail angehängt); Abbrechen verwirft die gesamte Auswahl, Zeichnungen und E-Mail gleichermaßen — nichts wird behalten.",
     row3Title: "E-Mail + eine oder mehrere Zeichnungen",
     row3Body:
-      "Ist zusätzlich eine Zeichnung ausgewählt, wird die E-Mail nur zu Referenzzwecken gespeichert und mit diesem Datensatz verknüpft — sie wird niemals an die KI gesendet. Jede Zeichnung (bis zu 4) wird weiterhin einzeln und der Reihe nach von der KI gelesen; die E-Mail wird angehängt, sobald die Extraktion der ersten Zeichnung erfolgreich war. Schlägt diese fehl, wird auch die E-Mail nicht gespeichert — es wird nichts gespeichert, bis eine Zeichnung erfolgreich verarbeitet wurde.",
+      "Ist zusätzlich eine Zeichnung ausgewählt, liefern die Zeichnungen die Teiledaten: Jede Zeichnung (bis zu 8) wird einzeln und der Reihe nach gelesen. Die E-Mail wird mit dem Angebot gespeichert, sobald die erste Zeichnung gelesen ist, und füllt Kunde, Anfragedatum und Stückzahlen aus. Kann keine Zeichnung gelesen werden, wird auch die E-Mail nicht gespeichert.",
     row4Title: "Nur E-Mail, keine Zeichnung",
     row4Body:
-      "Ist für diesen Datensatz keine Zeichnung ausgewählt, wird beim Bestätigen stattdessen die E-Mail selbst als Berechnungsquelle an die KI gesendet — sie liest Betreff, Nachrichtentext und eingebettete Bilder direkt, im gleichen Zwei-Durchgangs-Verfahren wie bei einer Zeichnung, und kann mehrere Teile erzeugen, wenn die E-Mail mehrere unterschiedliche Komponenten beschreibt.",
+      "Ist für diesen Datensatz keine Zeichnung ausgewählt, wird beim Bestätigen stattdessen die E-Mail selbst zur Berechnungsquelle — Betreff, Nachrichtentext und eingebettete Bilder werden direkt gelesen, im gleichen Zwei-Durchgangs-Verfahren wie bei einer Zeichnung, und kann mehrere Teile erzeugen, wenn die E-Mail mehrere unterschiedliche Komponenten beschreibt.",
     row5Title: "Wie es weitergeht",
     row5Body:
-      "Die KI liest die Quelle in zwei Durchgängen — zunächst werden alle infrage kommenden Werte aufgelistet, dann wird jeder einzelne überprüft, bevor eine endgültige Antwort feststeht — um kein Raten bei unklarem Text zuzulassen. Die Ergebnisse erscheinen unten unter „Extrahierte Zeichnungsdetails“, und der Datensatz wird gespeichert, sodass er unter „Alle Angebote“ erscheint.",
+      "Jede Quelle wird in zwei Durchgängen gelesen — zunächst werden alle infrage kommenden Werte aufgelistet, dann wird jeder einzelne überprüft, bevor eine endgültige Antwort feststeht — um kein Raten bei unklarem Text zuzulassen. Die Ergebnisse erscheinen unten unter „Extrahierte Zeichnungsdetails“, und der Datensatz wird gespeichert, sodass er unter „Alle Angebote“ erscheint.",
   },
 
   extraction: {
@@ -635,8 +635,8 @@ export default {
   extractionSteps: {
     step1: "Datei wird hochgeladen",
     step2: "Zeichnung wird vorbereitet",
-    step3: "Zeichnung wird gelesen (KI)",
-    step4: "Werte werden abgeglichen (KI)",
+    step3: "Zeichnung wird gelesen",
+    step4: "Werte werden abgeglichen",
     step5: "Ergebnisse werden zusammengestellt",
     step6: "Wird abgeschlossen",
   },

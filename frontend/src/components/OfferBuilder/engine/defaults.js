@@ -75,6 +75,9 @@ export const DEFAULT_SETTINGS = {
     minutesPerCarrier: 8, // F4
     utilisation: 0.85, // F5
     wagePerHour: 32, // B13
+    // B12: workers loading / unloading - 2 unless the part says otherwise
+    // (user, 2026-12-06)
+    workers: 2, // B12
     workingDaysPerYear: 240, // F33: =B2/(240*B7)
   },
   pulver: {

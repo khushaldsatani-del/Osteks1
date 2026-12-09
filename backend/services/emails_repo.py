@@ -33,10 +33,15 @@ async def create_email(
     parsed: dict,
     raw_bytes: bytes,
     raw_mimetype: str,
+    replace: bool = False,
 ) -> dict:
     pool = await get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
+            # in the same transaction: if storing the new email fails, the
+            # old one stays (its attachments go with it - ON DELETE CASCADE)
+            if replace:
+                await conn.execute("DELETE FROM emails WHERE document_id = $1", document_id)
             email_row = await conn.fetchrow(
                 """
                 INSERT INTO emails (document_id, file_name, file_format, subject, sender, recipient, cc, email_date, body_text, raw_file, raw_mimetype)

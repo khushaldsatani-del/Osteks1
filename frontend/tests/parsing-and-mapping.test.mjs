@@ -80,6 +80,12 @@ test("an extraction fills a Powder part (cm², material, layer in µm)", () => {
   });
 });
 
+test("a surface written as m^2 (as the AI sometimes does) is read too", () => {
+  const summary = "Part Number: A 961 317 82 09\nWeight: 0.955 kg\nSurface Area: 0.0547 m^2";
+  assert.equal(partFromExtraction("ktl", summary).surfaceMm2, "54700");
+  assert.equal(partFromExtraction("pulver", summary).surfaceCm2, "547");
+});
+
 test("an empty, broken or unspecified extraction fills nothing and never throws", () => {
   for (const summary of ["", null, undefined, "garbage without colons", "Part Name: Not specified on drawing\nWeight: Not specified on drawing", 42]) {
     assert.deepEqual(partFromExtraction("ktl", summary), {});

@@ -2,8 +2,11 @@ import asyncio
 import hmac
 import json
 import os
+import shutil
+import tempfile
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 from urllib.parse import quote
 
 from dotenv import load_dotenv
@@ -19,7 +22,9 @@ from pydantic import BaseModel
 from services import documents_repo, eightd_reports_repo, emails_repo, gcs_storage, kb_repo, norm_catalog, production_repo, test_reports_repo
 from services.db import close_db, get_pool, init_db
 from services.memo import TTLCache
-from services.email_extraction import extract_calculation_from_email
+from services.email_extraction import email_images, extract_calculation_from_email, read_email_parts
+from services.email_files import FilesTooBig, email_files
+from services.step_name import step_part_name
 from services.email_processing import detect_email_kind, parse_email_buffer
 from services.kb_db import init_kb_schema
 from services.openai_client import describe_extraction_error, extract_drawing_info, read_enquiry_from_email
@@ -29,7 +34,7 @@ from services.eightd_reports_db import init_eightd_reports_schema
 from services.production_db import init_production_schema
 
 MAX_FILE_SIZE_BYTES = 30 * 1024 * 1024  # 30 MB, same cap as the Node backend's multer config
-MAX_IMAGE_SLOTS = 4  # keep in sync with frontend/src/pages/Documents.jsx's MAX_IMAGES
+MAX_IMAGE_SLOTS = 8  # keep in sync with frontend/src/pages/Documents.jsx's MAX_IMAGES
 
 
 @asynccontextmanager
@@ -117,6 +122,68 @@ async def _read_and_check_size(upload: UploadFile) -> bytes:
 def _content_disposition(filename: str) -> str:
     ascii_fallback = filename.encode("ascii", "ignore").decode("ascii") or "download"
     return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(filename)}'
+
+
+MAX_STEP_FILE_BYTES = 100 * 1024 * 1024  # real customer STEP files reach ~20 MB
+
+
+# A 3D STEP file -> exact surface, volume, measured sheet thickness, size,
+# part name and a mesh for the 3D view (services/step_reader.py). Computed
+# from the geometry: no AI, no OpenAI cost. Plain `def`, so FastAPI runs
+# the slow OpenCascade work (up to ~30 s for a big file) in a worker thread
+# instead of blocking every other request. Errors are codes the page
+# translates (wrong_type, too_big, not_readable, no_geometry, unavailable).
+@app.post("/api/extract-step")
+def extract_step(file: UploadFile | None = File(None)):
+    if not file or not file.filename:
+        return JSONResponse(status_code=400, content={"error": "wrong_type"})
+    name = file.filename
+    if name.rsplit(".", 1)[-1].lower() not in ("step", "stp"):
+        return JSONResponse(status_code=400, content={"error": "wrong_type"})
+    raw = file.file.read(MAX_STEP_FILE_BYTES + 1)
+    if len(raw) > MAX_STEP_FILE_BYTES:
+        return JSONResponse(status_code=413, content={"error": "too_big"})
+
+    # Imported here, not at the top: if the CAD library ever fails to load
+    # on a server, only STEP uploads say so - drawings, emails and every
+    # other page keep working.
+    try:
+        from services.step_reader import analyse
+    except Exception as error:  # noqa: BLE001
+        print("STEP reader unavailable:", repr(error))
+        return JSONResponse(status_code=503, content={"error": "unavailable"})
+
+    # OpenCascade only reads from a path; the copy is deleted right after
+    tmp_dir = Path(tempfile.mkdtemp(prefix="osteks_step_"))
+    try:
+        path = tmp_dir / "upload.step"
+        path.write_bytes(raw)
+        try:
+            result = analyse(path, raw)
+        except ValueError as error:
+            return JSONResponse(status_code=422, content={"error": str(error)})
+        except Exception as error:  # noqa: BLE001
+            print("STEP reading failed:", repr(error))
+            return JSONResponse(status_code=422, content={"error": "not_readable"})
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    result["uploadName"] = name
+    result["uploadBytes"] = len(raw)
+    return result
+
+
+class StepNameBody(BaseModel):
+    productLine: str = ""
+    fileName: str = ""
+
+
+# The part name in a STEP file's product line ("9635347 ZB LI HALTER FPM BEV
+# L 1 A ..." -> "HALTER FPM BEV L"), asked by the page right after each
+# /api/extract-step - one file at a time. Always answers: without the AI
+# the name is cut by rule (services/step_name.py).
+@app.post("/api/step-name")
+async def step_name(body: StepNameBody):
+    return await step_part_name(body.productLine, body.fileName)
 
 
 @app.post("/api/extract")
@@ -266,11 +333,9 @@ async def extract_email_calculation(email: UploadFile = File(...), max_parts: in
         return JSONResponse(status_code=400, content={"error": "Could not parse this email file."})
 
     try:
+        # An empty list is an answer, not an error: the page then stores the
+        # email and reads its customer instead of dropping it.
         parts = await extract_calculation_from_email(parsed, max_parts=max(1, min(max_parts, MAX_IMAGE_SLOTS)))
-        if not parts:
-            return JSONResponse(
-                status_code=422, content={"error": "No calculation-relevant data could be found in this email."}
-            )
         return {"parts": parts}
     except Exception as error:  # noqa: BLE001
         print("Email extraction failed:", repr(error))
@@ -282,8 +347,7 @@ async def extract_email_calculation(email: UploadFile = File(...), max_parts: in
 # Same extraction as /api/extract-email above, answered as a stream of real
 # progress events (see _ndjson_stream) — the final event is
 # {"type": "result", "parts": [...]}, the same list the plain endpoint
-# returns, or an error event carrying the same "no calculation-relevant
-# data" message the plain endpoint answers with a 422.
+# returns (empty when the email names no part to fill in).
 @app.post("/api/extract-email-stream")
 async def extract_email_stream(email: UploadFile = File(...), max_parts: int = Form(MAX_IMAGE_SLOTS)):
     if not email.filename:
@@ -310,12 +374,31 @@ async def extract_email_stream(email: UploadFile = File(...), max_parts: int = F
         parts = await extract_calculation_from_email(
             parsed, max_parts=max(1, min(max_parts, MAX_IMAGE_SLOTS)), on_event=emit
         )
-        if not parts:
-            emit({"type": "error", "error": "No calculation-relevant data could be found in this email."})
-            return
         emit({"type": "result", "parts": parts})
 
     return _ndjson_stream(run, "Could not extract information from this email.")
+
+
+# The drawings, STEP files and ZIP files inside an email (services/
+# email_files.py), so Work Place runs them one by one like dropped files.
+# No AI, nothing stored. Errors are codes the page explains: wrong_type,
+# too_big, not_readable.
+@app.post("/api/emails/files")
+async def list_email_files(email: UploadFile = File(...)):
+    kind = detect_email_kind(email.filename or "", email.content_type or "")
+    if not kind:
+        return JSONResponse(status_code=400, content={"error": "wrong_type"})
+    try:
+        buffer = await _read_and_check_size(email)
+    except ValueError:
+        return JSONResponse(status_code=413, content={"error": "too_big"})
+    try:
+        return await asyncio.to_thread(email_files, buffer, kind == "msg")
+    except FilesTooBig:
+        return JSONResponse(status_code=413, content={"error": "files_too_big"})
+    except Exception as error:  # noqa: BLE001
+        print("Reading the email's files failed:", repr(error))
+        return JSONResponse(status_code=422, content={"error": "not_readable"})
 
 
 # --- Documents (Neon-backed) ------------------------------------------------
@@ -428,8 +511,11 @@ async def delete_document(document_id: int):
 # --- Emails (stored + linked without AI; only /enquiry below reads one) ----
 
 
+# `replace`: Work Place sends a new email for an offer that already has one
+# - it takes the old one's place (user's decision, 2026-12-05) instead of
+# being refused, so a re-upload is read again.
 @app.post("/api/emails/upload")
-async def upload_email(email: UploadFile = File(...), document_id: int = Form(...)):
+async def upload_email(email: UploadFile = File(...), document_id: int = Form(...), replace: bool = Form(False)):
     if not email.filename:
         return JSONResponse(status_code=400, content={"error": "No email file was uploaded."})
 
@@ -454,7 +540,13 @@ async def upload_email(email: UploadFile = File(...), document_id: int = Form(..
 
     try:
         return await emails_repo.create_email(
-            document_id, email.filename, kind, parsed, buffer, email.content_type or "application/octet-stream"
+            document_id,
+            email.filename,
+            kind,
+            parsed,
+            buffer,
+            email.content_type or "application/octet-stream",
+            replace=replace,
         )
     except Exception as error:  # noqa: BLE001
         print("Email storage failed:", repr(error))
@@ -475,13 +567,18 @@ async def get_email(email_id: int):
 
 class EmailEnquiryRequest(BaseModel):
     language: str = "de"
+    # False when the email itself already filled the parts (email-only
+    # upload) - then only the customer is read, nothing twice
+    parts: bool = True
 
 
 # Work Place fills "Customer & offer" (company, contact person, address)
-# and each part's quantity from the stored enquiry email - the one place an
-# attached email is read by the AI (user's decision, 2026-11-27); storing
-# it stays AI-free. Only sender, recipients, subject and text are sent, no
-# attachments.
+# and the parts (quantity, weight, thickness, material, coating ...) from
+# the stored enquiry email - the one place an attached email is read by
+# the AI (user's decision, 2026-11-27; parts and pictures 2026-12-03);
+# storing it stays AI-free. Text and every picture in it, no other files.
+# Two steps one after the other: the customer, then the parts with the
+# same two-stage reader the email-only upload uses.
 @app.post("/api/emails/{email_id}/enquiry")
 async def read_email_enquiry(email_id: int, body: EmailEnquiryRequest):
     email = await emails_repo.get_email(email_id)
@@ -498,8 +595,20 @@ async def read_email_enquiry(email_id: int, body: EmailEnquiryRequest):
             email.get("bodyText") or "(empty body)",
         ]
     )
+    language = "en" if body.language == "en" else "de"
     try:
-        return await read_enquiry_from_email(email_text, "en" if body.language == "en" else "de")
+        result = await read_enquiry_from_email(email_text, language)
+        result["emailParts"] = []
+        result["imagesRead"] = 0
+        if body.parts:
+            raw = await emails_repo.get_email_raw(email_id)
+            if raw and raw.get("data"):
+                is_msg = (email.get("fileFormat") or "").lower() == "msg"
+                parsed = parse_email_buffer(bytes(raw["data"]), is_msg=is_msg)
+                images = email_images(bytes(raw["data"]), is_msg, parsed)
+                result["imagesRead"] = len(images)
+                result["emailParts"] = await read_email_parts(parsed, images)
+        return result
     except Exception as error:  # noqa: BLE001
         print("Reading the enquiry email failed:", repr(error))
         described = describe_extraction_error(error, "Could not read this email.")

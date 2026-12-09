@@ -15,6 +15,9 @@ const ExtractionPreview = ({
   error = "",
   stepStartedAt = null,
   hydrating = false,
+  // what the enquiry email said, shown under the drawing's details and kept
+  // apart from them: { title, statusText, customer, summary, note, unmatchedTitle, unmatched }
+  email = null,
 }) => {
   const { t } = useTranslation();
   return (
@@ -58,6 +61,26 @@ const ExtractionPreview = ({
             )}
 
             {status === "success" && <pre className="extraction-text">{summary}</pre>}
+
+            {email && (
+              <section className="extraction-email">
+                <h4 className="extraction-email-title">{email.title}</h4>
+                {email.statusText && <div className="extraction-email-status">{email.statusText}</div>}
+                {email.customer && <pre className="extraction-text extraction-email-text">{email.customer}</pre>}
+                {email.summary && <pre className="extraction-text extraction-email-text">{email.summary}</pre>}
+                {email.note && <div className="extraction-email-status">{email.note}</div>}
+                {email.unmatched?.length > 0 && (
+                  <>
+                    <div className="extraction-email-status">{email.unmatchedTitle}</div>
+                    {email.unmatched.map((text, index) => (
+                      <pre key={index} className="extraction-text extraction-email-text">
+                        {text}
+                      </pre>
+                    ))}
+                  </>
+                )}
+              </section>
+            )}
           </>
         )}
       </div>

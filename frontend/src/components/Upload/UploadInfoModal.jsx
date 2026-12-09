@@ -1,11 +1,11 @@
 import React from "react";
-import { X, FileText, Mail, Sparkles, CircleCheck, Inbox } from "lucide-react";
+import { X, FileText, Mail, ListChecks, CircleCheck, Inbox } from "lucide-react";
 import { useTranslation } from "../../i18n/LanguageContext";
 import "./uploadInfoModal.css";
 
 // Static, informational only — no data fetching. Explains the single
 // combined drop zone (one place for both the drawing and its optional
-// related email, sorted automatically by file type) and the AI/storage
+// related email, sorted automatically by file type) and the reading/storage
 // split so both are clear at a glance.
 const UploadInfoModal = ({ onClose }) => {
   const { t } = useTranslation();
@@ -62,7 +62,7 @@ const UploadInfoModal = ({ onClose }) => {
 
           <div className="upload-info-row">
             <span className="upload-info-icon">
-              <Sparkles size={15} />
+              <ListChecks size={15} />
             </span>
             <div>
               <div className="upload-info-row-title">{t("uploadInfoModal.row5Title")}</div>

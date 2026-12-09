@@ -17,7 +17,8 @@ const ExtractionProgressToast = ({ toast }) => {
   const rounded = state === "done" ? 100 : Math.min(99, Math.floor(percent));
   const showPercent = state !== "error" && !(indeterminate && state === "running");
 
-  const stageLabel = t(`extractionProgress.${stage}`);
+  // a STEP file (read without AI) brings its own one-line label
+  const stageLabel = toast.stageLabel ?? t(`extractionProgress.${stage}`);
 
   // Portaled onto <body> so no ancestor's transform/overflow can ever
   // displace or clip a position: fixed card.
@@ -32,7 +33,7 @@ const ExtractionProgressToast = ({ toast }) => {
             {state === "error" ? t("extractionProgress.failed") : state === "done" ? t("extractionProgress.done") : stageLabel}
           </div>
           <div className="xprogress-sub">
-            {fileCount > 1 ? `${t("extractionProgress.fileOf", { current: fileIndex + 1, total: fileCount })} · ` : ""}
+            {fileCount > 1 ? `${toast.fileOfLabel ?? t("extractionProgress.fileOf", { current: fileIndex + 1, total: fileCount })} · ` : ""}
             {state === "error" ? errorMessage : fileName}
           </div>
         </div>

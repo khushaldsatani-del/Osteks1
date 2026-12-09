@@ -35,10 +35,10 @@ const PageHeader = ({ process, offer, onProcess, onCustomer, onSettings, onPrevi
           <span>{offer.customer.company || t("top.chooseCustomer")}</span>
           {offer.offerNo && <em>{offer.offerNo}</em>}
         </button>
-        <button type="button" className="icon-btn" onClick={onSettings} aria-label={t("top.settings")} title={t("top.settings")}>
+        <button type="button" className="icon-btn has-tip" onClick={onSettings} aria-label={t("top.settings")} data-tip={t("top.settings")}>
           <SlidersHorizontal size={17} />
         </button>
-        <button type="button" className="icon-btn" onClick={onNew} aria-label={t("top.newTitle")} title={t("top.newTitle")}>
+        <button type="button" className="icon-btn has-tip" onClick={onNew} aria-label={t("top.newTitle")} data-tip={t("top.newTitle")}>
           <Plus size={18} />
         </button>
         <button

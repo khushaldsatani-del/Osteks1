@@ -173,6 +173,10 @@ Three different situations need three different output shapes — check which on
 2. **Assembly**: a BOM alone does not make a drawing an assembly — check whether the title block/drawing actually identifies multiple distinct components that make up ONE requested part, sharing one overall assembly weight. Identify the primary/main component (don't apply one component's thickness to all of them).
 3. **Multiple independent parts**: the source (very often a multi-page quote-request/RFQ PDF) describes several SEPARATE parts — each with its own distinct part number and its own complete values (weight, surface treatment, quantity, etc.), NOT summing into one shared assembly total. Check stage 1's "partGroup" tags — if candidates span more than one non-"single" partGroup, this is what you have. Every part is primary in its own record here; never drop a part because it wasn't the first one found, and never merge two parts' weights/quantities into one combined figure.
 
+## UNITS
+
+Write every weight, thickness and surface area with its unit (kg or g, mm, µm, mm² or m²). Title blocks often print the number alone and the unit only in the column or field header ("Gewicht [kg]", "Masse (g)", "Oberfläche m²") — take the unit from there; "Weight: 1.138" without a unit is read as 1.138 grams downstream. Only when no unit is printed anywhere for the value, write the number as printed.
+
 ## OUTPUT FORMAT — return ONLY the one block that actually applies, nothing else
 
 For a single part:

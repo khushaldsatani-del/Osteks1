@@ -10,7 +10,7 @@ The customer is the external company asking OSTEKS for a quote. It is NEVER OSTE
 
 Return:
 - company: the customer's company name exactly as written in the signature, footer or sender (e.g. "SYNTEKS Umformtechnik GmbH"). The company itself, not a department or team.
-- person: the contact person who wrote or signed the enquiry, as a title plus surname. German: "Herr Könsgen" / "Frau Meier"; English: "Mr Könsgen" / "Ms Meier". Use the language you are told. Decide Herr/Frau (Mr/Ms) only from clear evidence (a salutation such as "Herr"/"Frau", or a clearly male/female first name). If it is not clear, write the first name and surname without a title.
+- person: the contact person who wrote or signed the enquiry, as a title plus surname, always with the German title "Herr" or "Frau" - also in English (the user's choice): "Herr Könsgen" / "Frau Meier", never "Mr" / "Ms". Decide Herr/Frau only from clear evidence (a salutation such as "Herr"/"Frau", or a clearly male/female first name). If it is not clear, write the first name and surname without a title.
 - address: the customer company's postal address, two lines separated by "\\n": street and number, then postcode and city followed by the country in parentheses, written in the language you are told - e.g. "Am Gansberg 9\\n09481 Elterlein (Deutschland)" (German) or "Am Gansberg 9\\n09481 Elterlein (Germany)" (English). Add the country only when it is written or clear from the address or phone prefix (+49 = Germany). Use a P.O. box only when no street address is given.
 - parts: one entry for every part the email gives a quantity for:
   - name: the part's name as written (e.g. "Halter links"), or "" if none.
@@ -23,4 +23,4 @@ Copy names, numbers and addresses exactly as written (spelling, umlauts). Never 
 
 def build_email_enquiry_user_text(email_text: str, language: str) -> str:
     language_name = "English" if language == "en" else "German"
-    return f"Write the person title and the country in {language_name}.\n\nThe email:\n\n{email_text}"
+    return f"Write the country in {language_name}; the person's title is always Herr / Frau.\n\nThe email:\n\n{email_text}"

@@ -87,7 +87,7 @@ export function calcKtl(p, s) {
   const guss = p.guss ? "j" : "n"; // B9
   const masking = num(p.maskingPoints); // B10
   const loadMinutes = num(p.loadMinutes); // B11
-  const workers = num(p.workers); // B12
+  const workers = numOr(p.workers, s.workers); // B12 - empty: 2 from the settings
   const wage = numOr(p.wagePerHour, s.wagePerHour); // B13
   const thickness = num(p.thicknessMm); // B14
   const etz = numOr(p.etz, s.etz); // B30

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { X } from "lucide-react";
+import { Box, X } from "lucide-react";
 
 import UploadFile from "../components/Upload/UploadFile";
 import ExtractionPreview from "../components/Extraction/ExtractionPreview";
@@ -10,7 +10,10 @@ import OfferBuilder from "../components/OfferBuilder/OfferBuilder";
 import OfferLetterModal from "../components/OfferBuilder/OfferLetterModal";
 import OfferErrorBoundary from "../components/OfferBuilder/OfferErrorBoundary";
 import { useOfferStore, priceForLetter } from "../components/OfferBuilder/state/useOfferStore";
-import { emptyKtlPart, emptyOffer, emptyPulverPart, isUntouchedPart } from "../components/OfferBuilder/state/offerState";
+import { emptyKtlPart, emptyOffer, emptyPulverPart, isUntouchedPart, newId } from "../components/OfferBuilder/state/offerState";
+import { pickStepTarget, stepSummary, withoutStepFields } from "../components/OfferBuilder/state/stepParts";
+import { OTHER_PROCESS } from "../components/OfferBuilder/state/twinOffer";
+import StepDialog from "../components/OfferBuilder/components/step/StepDialog";
 import { parseNum } from "../components/OfferBuilder/engine/format";
 import { partFromExtraction, layerFromKb, normOf } from "../components/OfferBuilder/state/fromExtraction";
 import { addressOf, docPreviewInput, isUsedPart } from "../components/OfferBuilder/letters/offerLetter";
@@ -20,7 +23,7 @@ import { CYCLE_DURATIONS } from "../components/TestReport/testReportConstants";
 import { BACKEND_URL } from "../config";
 
 // keep in sync with backend/main.py's MAX_IMAGE_SLOTS - drawings per offer
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 8;
 
 // Key under which an offer from the builder is stored in its record's
 // calculationData - tells "Open in Workspace" it can restore the offer as
@@ -28,6 +31,13 @@ const MAX_IMAGES = 4;
 const OFFER_BUILDER_KEY = "offerBuilder";
 
 const NO_EXTRACTION = { status: "idle", fileName: "", summary: "", error: "" };
+
+// The contact person always with "Herr" / "Frau", also in English (the
+// user's choice) - should the email reading still answer "Mr" / "Ms".
+const withGermanTitle = (person) =>
+  String(person ?? "")
+    .replace(/^\s*Mr\.?(?=\s)/i, "Herr")
+    .replace(/^\s*(Ms|Mrs|Miss)\.?(?=\s)/i, "Frau");
 
 const jsonFetch = async (url, options) => {
   const response = await fetch(url, options);
@@ -53,17 +63,22 @@ const legacyOffer = (data) => {
     const calc = row.calculationData || {};
     const shown = row.offerDetailsValues || {};
     const extracted = parseOfferDetailsFields(row.extractionSummary);
+    // a drawing uploaded but never saved has no form values yet: what the
+    // AI read from it fills the part, as on upload (the Powder twin gets
+    // the same reading - both offers must show the same part)
+    const read = row.extractionSummary ? partFromExtraction("ktl", row.extractionSummary) : {};
+    const layer = calc.schichtdickeUm ? (/[µμ]m/i.test(calc.schichtdickeUm) ? calc.schichtdickeUm : `${calc.schichtdickeUm} µm`) : read.layer || layerFromKb(row.kbSpecification);
     const price = Number(calc.offerPrice) > 0 ? calc.offerPrice : calc.kalkulierterPreis;
     return {
       ...emptyKtlPart(),
       name: shown.teilebezeichnung || extracted.teilebezeichnung || "",
       drawingNo: shown.zeichnungsnummer || extracted.zeichnungsnummer || "",
       paintSpec: shown.lackiervorschrift || extracted.lackiervorschrift || "",
-      ...(calc.schichtdickeUm ? { layer: /[µμ]m/i.test(calc.schichtdickeUm) ? calc.schichtdickeUm : `${calc.schichtdickeUm} µm` } : {}),
-      quantity: positive(calc.quantity),
-      weightG: positive(calc.weightG),
-      ...(Number(calc.thicknessMm) > 0 ? { thicknessMm: String(calc.thicknessMm) } : {}),
-      surfaceMm2: positive(calc.surfaceAreaMm2),
+      ...(layer ? { layer } : {}),
+      quantity: positive(calc.quantity) || read.quantity || "",
+      weightG: positive(calc.weightG) || read.weightG || "",
+      ...(Number(calc.thicknessMm) > 0 ? { thicknessMm: String(calc.thicknessMm) } : read.thicknessMm ? { thicknessMm: read.thicknessMm } : {}),
+      surfaceMm2: positive(calc.surfaceAreaMm2) || read.surfaceMm2 || "",
       beizen: calc.beizenJN ? calc.beizenJN === "j" : true,
       guss: calc.gussteilJN === "j",
       maskingPoints: positive(calc.maskierungStueck) || "0",
@@ -96,6 +111,8 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
   const { state, dispatch, offer, results, selected } = store;
   const process = state.process;
   const [layer, setLayer] = useState(null); // "details" | "settings" | "offer" | "preview"
+  // the STEP window: closed (null) or the part whose tab opens first
+  const [stepWindow, setStepWindow] = useState(null);
   const [saveState, setSaveState] = useState("idle"); // idle | saving | saved | error
   // one line above the builder when something went wrong in the background
   // (drawing not stored, offer not found ...); the user closes it
@@ -108,6 +125,13 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  // One upload fills both offers (user's decision): whatever an upload
+  // brought into a part of one offer is copied into its twin in the other
+  // (twinOffer.js) - nothing happens when there is nothing new.
+  useEffect(() => {
+    dispatch({ type: "syncTwins" });
+  }, [state.offers, dispatch]);
 
   // "Saved" turns back into "Save" as soon as the offer changes after it
   // (the first render after saving only takes note of the saved offer).
@@ -143,7 +167,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
 
   // Before a batch: the open part takes the first file when nothing has
   // been entered for it yet (or its last upload failed); every further
-  // file gets a new part, up to the 4 drawings an offer can store.
+  // file gets a new part, up to the 8 drawings an offer can store.
   // `reuseActiveSlot` (email path) lets the open part take the file again
   // when the email flow calls this a second time with the real part count.
   const handleBatchStart = (count, { reuseActiveSlot = false } = {}) => {
@@ -183,7 +207,9 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     const id = batchTargetsRef.current[index];
     if (!id) return;
     const proc = Object.entries(stateRef.current.offers).find(([, o]) => o.parts.some((p) => p.id === id))?.[0] ?? stateRef.current.process;
-    const changes = partFromExtraction(proc, summary);
+    // a part that already has its STEP file keeps the exact geometry; the
+    // drawing's own values only show up as a hint on the STEP card
+    const changes = withoutStepFields(proc, partFromExtraction(proc, summary), findPart(id), stateRef.current.settings[proc]);
     const hasOwnLayer = "layer" in changes;
 
     updatePart(id, (part) => ({
@@ -207,7 +233,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     if (!findPart(id)) return;
 
     // the offer's first stored drawing is its record; later ones hang
-    // under it as further images (slots 2-4)
+    // under it as further images (slots 2-8)
     const o = stateRef.current.offers[proc];
     const parentId = o.documentId;
     const childSlot = o.parts.filter((p) => p.documentId && p.documentId !== parentId).length + 2;
@@ -252,35 +278,84 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
       return;
     }
 
-    // the email belongs to the offer's record (its first drawing)
+    // the email belongs to the offer's record (its first drawing); with
+    // more drawings or STEP files it is linked once the upload is done
+    // (handleUploadDone)
     if (parentId) return;
     const stagedEmailFile = emailFileRef.current;
     if (!stagedEmailFile || !createdId) return;
+    const emailId = await linkEmail(proc, createdId, stagedEmailFile);
+    // the drawing gives the calculation details; the email only the
+    // customer, the enquiry date and the quantities (user's decision)
+    if (emailId) await readEnquiryEmail(proc, emailId, createdId, { parts: false, fileName: stagedEmailFile.name });
+  };
+
+  // Stores the email on the offer's record -> its id, or null (the error
+  // shows under the upload). The enquiry date comes from the email's own
+  // Date header - only when it is still empty.
+  // the email file last stored - "upload done" must not store it twice
+  const linkedEmailRef = useRef(null);
+  const linkEmail = async (proc, documentId, file) => {
     setEmailStatus("linking");
     setEmailError("");
-    let emailId = null;
     try {
       const formData = new FormData();
-      formData.append("email", stagedEmailFile);
-      formData.append("document_id", String(createdId));
+      formData.append("email", file);
+      formData.append("document_id", String(documentId));
+      // a new email for this offer takes the place of the one stored before
+      formData.append("replace", "true");
       const response = await fetch(`${BACKEND_URL}/api/emails/upload`, { method: "POST", body: formData });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Could not attach this email.");
       setEmailStatus("linked");
       setEmailFile(null);
-      emailId = data.id;
+      linkedEmailRef.current = file;
       onDocumentsChanged?.();
-      // the enquiry date comes from the email's own Date header - only
-      // when it is still empty
       if (data.date && !stateRef.current.offers[proc].requestDate) {
         dispatch({ type: "offerIn", process: proc, changes: { requestDate: data.date.slice(0, 10) } });
       }
+      return data.id ?? null;
     } catch (err) {
       setEmailStatus("error");
       setEmailError(err.message || "Could not attach this email.");
-      return;
+      return null;
     }
-    if (emailId) await readEnquiryEmail(proc, emailId, createdId);
+  };
+
+  // After every upload: an email that is still waiting - it came with STEP
+  // files only, was dropped later, or the offer already had its drawing -
+  // is stored on the offer's record now (created if the offer has none
+  // yet) and read. Before this it waited for a first drawing that never
+  // came, and nothing was filled in.
+  // `email`: the drop's email, handed over directly (the staged one only
+  // reaches emailFileRef after the next render). `requireRecord`: with
+  // drawings, an email is stored only if one of them was - as before.
+  const handleUploadDone = async ({ email = null, requireRecord = false } = {}) => {
+    const file = email ?? emailFileRef.current;
+    if (!file || file === linkedEmailRef.current) return;
+    const proc = stateRef.current.process;
+    let recordId = stateRef.current.offers[proc].documentId;
+    if (!recordId && requireRecord) return;
+    if (!recordId) {
+      try {
+        const created = await jsonFetch(`${BACKEND_URL}/api/documents`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileName: file.name, fileKind: "email", imageSlot: 1 }),
+        });
+        recordId = created.id;
+        dispatch({ type: "offerIn", process: proc, changes: { documentId: recordId } });
+        onDocumentsChanged?.();
+      } catch {
+        setEmailStatus("error");
+        setEmailError(t("email.notStored"));
+        return;
+      }
+    }
+    const emailId = await linkEmail(proc, recordId, file);
+    // the drawings / STEP files give the calculation details; the email
+    // only the customer, the enquiry date and the quantities
+    if (emailId) await readEnquiryEmail(proc, emailId, recordId, { parts: false, fileName: file.name });
   };
 
   // The quantities the enquiry email gives per part, kept for the offer
@@ -290,31 +365,47 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
   const applyEmailQuantities = (proc) => {
     const kept = emailQuantitiesRef.current;
     if (!kept || kept.process !== proc || stateRef.current.offers[proc].documentId !== kept.documentId) return;
-    dispatch({ type: "emailQuantities", process: proc, quantities: kept.parts, single: kept.single });
+    // one part in the offer: a single email part / quantity is its own
+    const single = stateRef.current.offers[proc].parts.length === 1;
+    dispatch({ type: "emailQuantities", process: proc, quantities: kept.parts, single });
+    if (kept.emailParts.length) dispatch({ type: "emailParts", process: proc, emailParts: kept.emailParts, single, fileName: kept.fileName });
+  };
+
+  // What the panel shows about the email while / after it is read
+  const setEmailInfo = (proc, changes) => {
+    const o = stateRef.current.offers[proc];
+    dispatch({ type: "offerIn", process: proc, changes: { emailInfo: { ...(o.emailInfo ?? {}), ...changes } } });
   };
 
   // Company, contact person, address and each part's quantity from the
   // stored email, read by the AI (the user's choice) - only into fields
   // that are still empty, so nothing typed is overwritten. Awaited by the
   // upload, so the next drawing waits: AI requests run one at a time.
-  const readEnquiryEmail = async (proc, emailId, documentId) => {
+  const readEnquiryEmail = async (proc, emailId, documentId, { parts = true, fileName = "" } = {}) => {
     const isEmpty = () => {
       const c = stateRef.current.offers[proc].customer;
       return { company: !c.company?.trim(), person: !c.person?.trim(), address: !addressOf(c).trim() };
     };
+    setEmailInfo(proc, { status: "reading", fileName, unmatched: [] });
     try {
       const found = await jsonFetch(`${BACKEND_URL}/api/emails/${emailId}/enquiry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language }),
+        body: JSON.stringify({ language, parts }),
       });
+      if (found?.person) found.person = withGermanTitle(found.person);
       emailQuantitiesRef.current = {
         process: proc,
         documentId,
+        fileName,
         parts: Array.isArray(found?.parts) ? found.parts : [],
-        // one drawing in this upload: a single quantity in the email is its own
-        single: batchTargetsRef.current.length === 1,
+        emailParts: Array.isArray(found?.emailParts) ? found.emailParts : [],
       };
+      setEmailInfo(proc, {
+        status: "done",
+        imagesRead: found?.imagesRead ?? 0,
+        customer: { company: found?.company ?? "", person: found?.person ?? "", address: found?.address ?? "" },
+      });
       applyEmailQuantities(proc);
       // read again: the user may have typed while the AI was reading
       const empty = isEmpty();
@@ -323,8 +414,54 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
       const customer = stateRef.current.offers[proc].customer;
       dispatch({ type: "offerIn", process: proc, changes: { customer: { ...customer, ...fills } } });
     } catch {
+      setEmailInfo(proc, { status: "error" });
       setNotice("customerNotRead");
     }
+  };
+
+  // ---------- STEP (3D) files - read without AI ----------
+  // The full answer per part (with the 3D mesh) stays in this browser tab
+  // only; the part keeps just the numbers, so a saved offer stays small.
+  // After a reload the values are there, the 3D view needs the file again.
+  const stepViewerRef = useRef(new Map());
+  const [, setStepViewerVersion] = useState(0);
+  // This drop's STEP files: the parts its drawings / email filled (for
+  // pairing), how many STEP files, and the parts already given one.
+  const stepBatchRef = useRef({ sourceIds: [], count: 0, taken: [] });
+
+  const handleStepBatch = (count, { withSources = false } = {}) => {
+    stepBatchRef.current = { sourceIds: withSources ? [...batchTargetsRef.current] : [], count, taken: [] };
+  };
+
+  const handleStepResult = (result, fileName, index = 0) => {
+    const proc = stateRef.current.process;
+    const o = stateRef.current.offers[proc];
+    const batch = stepBatchRef.current;
+    const step = stepSummary(result, fileName);
+    const target = pickStepTarget({
+      parts: o.parts,
+      // a new offer has no selection yet - its first part is the open one
+      openId: o.selectedId ?? o.parts[0]?.id,
+      fileName,
+      step,
+      batchSourceIds: batch.sourceIds,
+      stepCount: batch.count,
+      taken: batch.taken,
+    });
+    const id = target.id ?? newId();
+    if (target.id) dispatch({ type: "applyStep", process: proc, id, step });
+    else dispatch({ type: "applyStep", process: proc, id: null, partId: id, step, unassigned: !!target.unassigned });
+    batch.taken.push(id);
+    stepViewerRef.current.set(id, result);
+    setStepViewerVersion((v) => v + 1);
+    // a drop of STEP files only opens its first part; with drawings the
+    // first drawing's tab is already open
+    if (index === 0 && !batch.sourceIds.length) dispatch({ type: "select", id });
+  };
+
+  const handleStepError = (code, vars = {}) => {
+    if (code === "tooMany") setNotice({ key: "step.notice.tooMany", vars });
+    else setNotice({ key: "step.notice.failed", vars: { file: vars.fileName ?? "", reason: t(`step.err.${code}`) } });
   };
 
   // A failed extraction stores nothing; the staged email waits for the next upload.
@@ -332,6 +469,19 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     const id = batchTargetsRef.current[index];
     if (!id) return;
     updatePart(id, (part) => ({ extraction: { ...(part.extraction ?? NO_EXTRACTION), status: "error", summary: "", error } }));
+  };
+
+  // An email uploaded on its own without calculation details: its part goes
+  // back to empty and the user is told so; the email itself is still stored
+  // and read for the customer, enquiry date and quantity (handleUploadDone).
+  const handleExtractionSkip = (index = 0) => {
+    const id = batchTargetsRef.current[index];
+    if (id) updatePart(id, { extraction: NO_EXTRACTION });
+    // added below what the upload already reported (e.g. an archive that
+    // could not be opened) - that is usually why nothing was found
+    setNotice((current) =>
+      current?.lines ? { lines: [...current.lines, { key: "notice.emailNoCalculation" }] } : "emailNoCalculation"
+    );
   };
 
   // ---------- Test Report ("Test erforderlich" in the offer letter) ----------
@@ -441,6 +591,11 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
         dispatch({ type: "offerIn", process: proc, changes: { documentId: recordId } });
       }
       const preview = docPreviewInput(proc, o, results, language, t);
+      // the other process's offer from the same upload is stored with it,
+      // so "Open in Workspace" brings both back
+      const otherProcess = OTHER_PROCESS[proc];
+      const otherOffer = stateRef.current.offers[otherProcess];
+      const other = otherOffer.parts.some(isUsedPart) ? { other: { ...otherOffer, documentId: recordId } } : {};
       const record = await jsonFetch(`${BACKEND_URL}/api/documents/${recordId}`, {
         method: "PATCH",
         ...json({
@@ -450,7 +605,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
           extractionSummary: first.extraction?.summary || null,
           firmaInfo: preview.firmaInfo,
           calculationData: {
-            [OFFER_BUILDER_KEY]: { version: 1, process: proc, offer: { ...o, documentId: recordId } },
+            [OFFER_BUILDER_KEY]: { version: 2, process: proc, offer: { ...o, documentId: recordId }, ...other },
             kalkulierterPreis: results[first.id]?.calculatedPrice ?? null,
             quantity: first.quantity ?? "",
           },
@@ -526,13 +681,20 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
         const stored = data.calculationData?.[OFFER_BUILDER_KEY];
         if (stored?.offer) {
           const ids = new Map((data.images || []).map((row) => [row.id, row]));
-          const restored = {
-            ...stored.offer,
+          const restore = (offer) => ({
+            ...offer,
             documentId: data.id,
             // a drawing deleted in All Documents is no longer linked
-            parts: stored.offer.parts.map((p) => (p.documentId && !ids.has(p.documentId) ? { ...p, documentId: null } : p)),
-          };
-          dispatch({ type: "load", process: stored.process === "pulver" ? "pulver" : "ktl", offer: restored });
+            parts: (offer.parts ?? []).map((p) => (p.documentId && !ids.has(p.documentId) ? { ...p, documentId: null } : p)),
+          });
+          dispatch({
+            type: "load",
+            process: stored.process === "pulver" ? "pulver" : "ktl",
+            offer: restore(stored.offer),
+            // stored before both offers were kept: the other one is filled
+            // again from the uploads
+            other: stored.other ? restore(stored.other) : undefined,
+          });
         } else {
           dispatch({ type: "load", process: "ktl", offer: legacyOffer(data) });
         }
@@ -558,21 +720,52 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     if (openDocumentId) navigate("/", { replace: true });
   };
 
+  // "Clear all" beside copy / delete: the whole page as on a fresh start -
+  // both offers, the upload card (remounted, so its file list and status
+  // go too), the read details, the STEP files and notices - for a new
+  // upload. Stored offers are not touched. Not while an upload runs: its
+  // results would land in the cleared page.
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadKey, setUploadKey] = useState(0);
+  const handleClearAll = () => {
+    if (uploadBusy) return;
+    handleNewOffer();
+    setUploadKey((k) => k + 1);
+    setNotice(null);
+    setLayer(null);
+    setStepWindow(null);
+    setHydrating(false);
+    stepViewerRef.current.clear();
+    stepBatchRef.current = { sourceIds: [], count: 0, taken: [] };
+    batchTargetsRef.current = [];
+    emailQuantitiesRef.current = null;
+    linkedEmailRef.current = null;
+  };
+
   const extraction = selected.extraction ?? NO_EXTRACTION;
+
   const preview = layer === "preview" ? docPreviewInput(process, offer, results, language, t) : null;
 
   return (
     <main className="documents-page">
       <div className="upload-section">
         {/* Upload File + Related Email - one stable drop zone for the whole
-            offer; up to 4 drawings at once, each fills in its own part. */}
+            offer; up to 8 drawings at once, each fills in its own part. */}
         <UploadFile
+          key={uploadKey}
+          onBusyChange={setUploadBusy}
           onExtractionStart={handleExtractionStart}
           onExtractionResult={handleExtractionResult}
           onExtractionError={handleExtractionError}
+          onExtractionSkip={handleExtractionSkip}
           onBatchStart={handleBatchStart}
+          onStepBatch={handleStepBatch}
+          onStepResult={handleStepResult}
+          onStepError={handleStepError}
+          onUploadDone={handleUploadDone}
+          onNotice={(lines) => setNotice({ lines })}
           maxFiles={Math.max(1, MAX_IMAGES - drawingsInOffer(offer))}
-          hasImageSource={offer.parts.some((p) => p.extraction?.source === "image" && p.extraction?.status !== "idle")}
+          hasPartSource={offer.parts.some((p) => p.step || ["loading", "success"].includes(p.extraction?.status))}
           emailFile={emailFile}
           onEmailFileChange={setEmailFile}
           emailStatus={emailStatus}
@@ -590,9 +783,53 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
         />
       </div>
 
+      {/* STEP files: one button; the window shows every STEP file's
+          values and its 3D view, one tab per file */}
+      {offer.parts.some((p) => p.step) && (
+        <div className="ob step-bar">
+          <button type="button" className="step-bar-btn" onClick={() => setStepWindow(selected.step ? selected.id : "first")}>
+            <Box size={16} />
+            {t("step.bar.open")}
+            <span className="step-bar-count">{offer.parts.filter((p) => p.step).length}</span>
+          </button>
+          {offer.parts.some((p) => p.stepUnassigned) && <span className="step-bar-flag">{t("step.bar.needsPart")}</span>}
+        </div>
+      )}
+
+      {stepWindow && (
+        <StepDialog
+          process={process}
+          parts={offer.parts}
+          settings={state.settings[process]}
+          startId={stepWindow}
+          // the twin in the other offer shows the same 3D view
+          viewerDataOf={(id) => stepViewerRef.current.get(id) ?? stepViewerRef.current.get(findPart(id)?.twinId) ?? null}
+          onPart={(id, changes) => updatePart(id, changes)}
+          onAssign={(from, to) => {
+            stepViewerRef.current.set(to, stepViewerRef.current.get(from));
+            dispatch({ type: "assignStep", from, to });
+          }}
+          onKeep={(id) => dispatch({ type: "keepStep", id })}
+          onClose={() => setStepWindow(null)}
+        />
+      )}
+
       {notice && (
         <div className="ob-notice" role="alert">
-          <span>{t(`notice.${notice}`)}</span>
+          {/* a plain key from notice.*, { key, vars } with its own text, or
+              { lines } - every problem an upload found, one per line */}
+          <span>
+            {typeof notice === "string"
+              ? t(`notice.${notice}`)
+              : notice.lines
+              ? notice.lines.map((line, index) => (
+                  <React.Fragment key={`${line.key}-${index}`}>
+                    {index > 0 && <br />}
+                    {t(line.key, line.vars)}
+                  </React.Fragment>
+                ))
+              : t(notice.key, notice.vars)}
+          </span>
           <button type="button" onClick={() => setNotice(null)} aria-label={t("notice.close")}>
             <X size={15} />
           </button>
@@ -606,6 +843,8 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
         onLayer={setLayer}
         onViewOffer={() => setLayer("preview")}
         onNewOffer={handleNewOffer}
+        onClearAll={handleClearAll}
+        clearDisabled={uploadBusy}
         onSave={handleSave}
         saveState={saveState}
       />

@@ -5,6 +5,7 @@ import { MATERIALS } from "../../engine/defaults";
 import { decimal, eur, num } from "../../engine/format";
 import { useT } from "../../i18n/languageContext";
 import { isAutoSurface, surfaceFromWeight } from "../../state/autoSurface";
+import { stepTagged } from "../../state/stepParts";
 
 // The Pulver part as one card, in the order of the sheet: what the part
 // is, its surface, quantity and powder, how it hangs on the chain, the
@@ -17,6 +18,9 @@ const PulverPartForm = ({ part, result, settings, offer, onChange, onOffer, onCu
   // a value the calculation cannot use (negative, or 0 where it divides)
   const bad = (key) => !!result.invalid?.includes(key);
   const fromWeight = result.areaFromWeight;
+  // fields that still hold the value of the part's STEP file
+  const fromStep = stepTagged("pulver", part, settings);
+  const tag = (key) => (fromStep.has(key) ? t("step.tag") : undefined);
 
   return (
     <div className="form-card">
@@ -53,8 +57,8 @@ const PulverPartForm = ({ part, result, settings, offer, onChange, onOffer, onCu
             </select>
           </span>
         </label>
-        <Field label={t("pulver.weight")} cell="B14" unit="g" value={part.weightG} onChange={set("weightG")} invalid={bad("weightG")} />
-        <Field label={t("pulver.thickness")} cell="B15" unit="mm" value={part.thicknessMm} onChange={set("thicknessMm")} invalid={bad("thicknessMm")} />
+        <Field label={t("pulver.weight")} cell="B14" unit="g" value={part.weightG} onChange={set("weightG")} invalid={bad("weightG")} tag={tag("weightG")} />
+        <Field label={t("pulver.thickness")} cell="B15" unit="mm" value={part.thicknessMm} onChange={set("thicknessMm")} invalid={bad("thicknessMm")} tag={tag("thicknessMm")} />
         <Field
           label={t("pulver.surfaceFromWeight")}
           cell="B17"
@@ -63,17 +67,19 @@ const PulverPartForm = ({ part, result, settings, offer, onChange, onOffer, onCu
           hint={t("pulver.bothSides")}
           readOnly
         />
-        <Field label={t("pulver.surface")} cell="B20" unit="cm²" value={part.surfaceCm2} onChange={set("surfaceCm2")} invalid={bad("surfaceCm2")} hint={t("pulver.surfaceUsed")} />
+        <Field label={t("pulver.surface")} cell="B20" unit="cm²" value={part.surfaceCm2} onChange={set("surfaceCm2")} invalid={bad("surfaceCm2")} hint={t("pulver.surfaceUsed")} tag={tag("surfaceCm2")} />
       </FieldGroup>
 
+      {/* average layer thickness (B19) and gap (D24) are set once in
+          Kalkulationsvorgaben -> Pulver · Vorgaben (user, 2026-12-06); the
+          calculation reads them from there as before */}
       <FieldGroup title={t("box.quantityPowder")}>
         <Field label={t("pulver.quantity")} cell="B10" unit={t("units.pcs")} value={part.quantity} onChange={set("quantity")} invalid={bad("quantity")} />
         <Field label={t("pulver.powderPrice")} cell="B21" unit="€/kg" value={part.powderPricePerKg} onChange={set("powderPricePerKg")} invalid={bad("powderPricePerKg")} />
-        <Field label={t("pulver.layer")} cell="B19" unit="µm" value={part.layerUm ?? ""} placeholder={String(settings.layerUm)} onChange={set("layerUm")} invalid={bad("layerUm")} />
       </FieldGroup>
 
-      <FieldGroup title={t("box.hangingChain")}>
-        <Field label={t("pulver.length")} cell="B23" unit="m" value={part.partLengthM} onChange={set("partLengthM")} invalid={bad("partLengthM")} />
+      <FieldGroup title={t("box.hangingChain")} cols={4}>
+        <Field label={t("pulver.length")} cell="B23" unit="m" value={part.partLengthM} onChange={set("partLengthM")} invalid={bad("partLengthM")} tag={tag("partLengthM")} />
         <Field label={t("pulver.perHook")} cell="B24" value={part.partsPerHook} onChange={set("partsPerHook")} invalid={bad("partsPerHook")} />
         <Field
           label={t("pulver.hooksPerMetre")}
@@ -84,12 +90,20 @@ const PulverPartForm = ({ part, result, settings, offer, onChange, onOffer, onCu
           readOnly
         />
         <Field label={t("pulver.speed")} cell="B26" unit="m/min" value={part.chainSpeed ?? ""} placeholder={String(settings.chainSpeed)} onChange={set("chainSpeed")} invalid={bad("chainSpeed")} />
-        <Field label={t("pulver.gap")} cell="D24" unit="m" value={part.gapMetres ?? ""} placeholder={String(settings.gapMetres)} onChange={set("gapMetres")} invalid={bad("gapMetres")} />
       </FieldGroup>
 
       <FieldGroup title={t("box.staffPulver")} aside={<span className="group-note">{t("form.notInPrice")}</span>}>
-        <Field label={t("pulver.workers")} cell="H18" value={part.workers ?? ""} placeholder={String(settings.workers)} onChange={set("workers")} invalid={bad("workers")} />
-        <Field label={t("pulver.wage")} cell="H19" unit="€/h" value={part.wagePerHour ?? ""} placeholder={String(settings.wagePerHour)} onChange={set("wagePerHour")} invalid={bad("wagePerHour")} />
+        {/* 6 employees and 28 €/h from Pulver · Vorgaben, shown as real
+            values; a number the user types replaces them for this part */}
+        <Field label={t("pulver.workers")} cell="H18" value={part.workers === "" || part.workers == null ? settings.workers : part.workers} onChange={set("workers")} invalid={bad("workers")} />
+        <Field
+          label={t("pulver.wage")}
+          cell="H19"
+          unit="€/h"
+          value={part.wagePerHour === "" || part.wagePerHour == null ? settings.wagePerHour : part.wagePerHour}
+          onChange={set("wagePerHour")}
+          invalid={bad("wagePerHour")}
+        />
       </FieldGroup>
 
       <div className="form-result" title="Excel: B29 = H8 / H10">

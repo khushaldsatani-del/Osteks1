@@ -572,7 +572,7 @@ export default {
   upload: {
     title: "Upload File Here",
     dropTitle: "Drag & drop drawing(s) + email here",
-    dropDescLine1: "Up to 4 drawings (PDF, PNG, JPG, TIFF)",
+    dropDescLine1: "Up to 8 drawings (PDF, PNG, JPG, TIFF)",
     dropDescLine2: "+ email (optional: .eml, .msg)",
     browseFiles: "Browse Files",
     howUploadWorks: "How upload works",
@@ -611,19 +611,19 @@ export default {
     title: "How Upload Works",
     row1Title: "One drop zone, both files",
     row1Body:
-      "Drop the technical drawing(s) and the related email together, or one at a time — they're sorted automatically by file type, no separate upload buttons needed. Drawing (up to 4): PDF, PNG, JPG, JPEG, TIFF. Email (optional): .eml, Outlook .msg.",
+      "Drop the technical drawing(s) and the related email together, or one at a time — they're sorted automatically by file type, no separate upload buttons needed. Drawing (up to 8): PDF, PNG, JPG, JPEG, TIFF. Email (optional): .eml, Outlook .msg.",
     row2Title: "Nothing runs until you confirm",
     row2Body:
-      "After you pick or drop files, they're only staged for review — a list of what was selected appears with Confirm & Start Processing and Cancel. Nothing is sent to the AI (and no email is attached) until you click Confirm; Cancel drops the whole selection, drawings and email alike, with nothing kept.",
+      "After you pick or drop files, they're only staged for review — a list of what was selected appears with Confirm & Start Processing and Cancel. Nothing is read (and no email is attached) until you click Confirm; Cancel drops the whole selection, drawings and email alike, with nothing kept.",
     row3Title: "Email + one or more drawings",
     row3Body:
-      "When a drawing is also selected, the email is only stored and linked to that record for reference — it is never sent to the AI. Each drawing (up to 4) is still read by the AI on its own, one at a time, in order; the email attaches once the first drawing's extraction succeeds. If that extraction fails, the email is not stored either — nothing is saved until a drawing succeeds.",
+      "When a drawing is also selected, the drawings give the part details: each drawing (up to 8) is read on its own, one at a time, in order. The email is stored with the offer once the first drawing has been read, and fills in the customer, the enquiry date and the quantities. If no drawing can be read, the email is not stored either.",
     row4Title: "Email only, no drawing",
     row4Body:
-      "With no drawing selected for this record, confirming an email instead sends the email itself to the AI as the calculation source — it reads the subject, body text, and any embedded images directly, in the same two-pass way as a drawing, and can produce more than one part if the email describes several distinct components.",
+      "With no drawing selected for this record, confirming an email makes the email itself the calculation source — its subject, body text and any embedded images are read directly, in the same two-pass way as a drawing, and can produce more than one part if the email describes several distinct components.",
     row5Title: "What happens next",
     row5Body:
-      "AI reads the source in two passes — first listing every candidate value it can find, then validating each one before committing to a final answer — to avoid guessing at unclear text. Results appear below in Extracted Drawing Details, and the record is saved so it shows up in All Offers.",
+      "Every source is read in two passes — first listing every candidate value it can find, then validating each one before committing to a final answer — to avoid guessing at unclear text. Results appear below in Extracted Drawing Details, and the record is saved so it shows up in All Offers.",
   },
 
   extraction: {
@@ -637,8 +637,8 @@ export default {
   extractionSteps: {
     step1: "Uploading file",
     step2: "Preparing drawing",
-    step3: "Reading drawing (AI)",
-    step4: "Cross-checking values (AI)",
+    step3: "Reading drawing",
+    step4: "Cross-checking values",
     step5: "Compiling results",
     step6: "Finalizing",
   },

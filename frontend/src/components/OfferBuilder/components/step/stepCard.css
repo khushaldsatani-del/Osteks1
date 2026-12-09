@@ -1,0 +1,294 @@
+/* The STEP files: one button under Work Place's upload row, and the STEP
+   window it opens (details + 3D view per STEP file) - same look as the
+   offer builder's cards (colours come from .ob in offerBuilder.css). */
+
+.documents-page > .step-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.ob .step-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--teal);
+  border-radius: 10px;
+  background: #fff;
+  font-weight: 600;
+  color: var(--teal-dark);
+  cursor: pointer;
+}
+
+.ob .step-bar-btn:hover {
+  background: var(--teal-softer);
+}
+
+.ob .step-bar-count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  font-size: 12px;
+}
+
+.ob .step-bar-flag {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--amber-bg);
+  font-size: 12px;
+  color: var(--amber);
+}
+
+.step-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.ob.step-dialog {
+  overflow-y: auto;
+  width: min(1180px, 96vw);
+  max-height: 94vh;
+  padding: 18px 22px 22px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+}
+
+.ob .step-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--teal);
+}
+
+.ob .step-dialog-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  color: var(--teal-dark);
+}
+
+.ob .step-dialog-close {
+  display: inline-flex;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ob .step-dialog-close:hover {
+  background: var(--line-soft);
+}
+
+.ob .step-dialog-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.ob .step-dialog-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.ob .step-dialog-tab--active {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  font-weight: 600;
+  color: var(--teal-dark);
+}
+
+.ob .step-dialog-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ob .step-dialog-tab-flag {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--amber-bg);
+  font-size: 10.5px;
+  color: var(--amber);
+}
+
+.ob.step-dialog .step-card {
+  padding: 0;
+  border: none;
+}
+
+.ob .step-dialog-no3d,
+.ob .step-dialog-loading {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.ob.step-dialog .step-viewer--inline {
+  margin-top: 18px;
+}
+
+.ob.step-card {
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.ob .step-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.ob .step-card-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.ob .step-card-file {
+  overflow: hidden;
+  max-width: 340px;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ob .step-card-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px 28px;
+}
+
+.ob .step-card-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ob .step-card-table caption {
+  padding-bottom: 4px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--ink-2);
+}
+
+.ob .step-card-table th,
+.ob .step-card-table td {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ob .step-card-table th {
+  width: 42%;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.ob .step-card-table td {
+  font-weight: 600;
+}
+
+.ob .step-card-note {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ob .step-verdict {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ob .step-verdict--sure {
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+.ob .step-verdict--likely,
+.ob .step-verdict--unsure {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.ob .step-card-warn {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--amber);
+}
+
+.ob .step-card-assign,
+.ob .step-card-mismatch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.ob .step-card-mismatch {
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 12px 0 0;
+}
+
+.ob .step-card-mismatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.ob .step-card-assign select {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* "STEP" next to a form field the STEP file filled */
+.ob .fld-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--teal-dark);
+}

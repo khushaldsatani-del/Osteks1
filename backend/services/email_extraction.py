@@ -1,4 +1,7 @@
 import io
+import re
+from email import policy
+from email.parser import BytesParser
 
 from PIL import Image, ImageOps
 
@@ -150,10 +153,18 @@ def _has_calculation_relevant_value(part: dict) -> bool:
     return any((part.get(key) or "").strip() for key in _CALCULATION_RELEVANT_FIELDS)
 
 
+
+# The quantity line as a plain number, so the page never reads "15k" as 15
+# or "1,5 Mio." as 15; a quantity that is not sure (a range) is left out.
+def _with_plain_quantity(part: dict) -> dict:
+    quantity = quantity_number(part.get("annualQuantity"))
+    return {**part, "annualQuantity": str(quantity) if quantity else ""}
+
+
 # Top-level entry point used by main.py's /api/extract-email. Returns the
 # same {"summary": str, "meta": dict} shape /api/extract already returns,
 # one entry per genuinely distinct part/component found — capped at
-# max_parts to match the frontend's fixed 4-slot workspace (main.py's
+# max_parts to match the frontend's fixed 8-slot workspace (main.py's
 # MAX_IMAGE_SLOTS). Returns [] if nothing calculation-relevant was found;
 # never fabricates a placeholder part.
 #
@@ -161,7 +172,7 @@ def _has_calculation_relevant_value(part: dict) -> bool:
 # endpoint (/api/extract-email-stream) — a "converted" event once the email's
 # embedded images are normalized, then the AI stages' own start/done/token
 # events; omitting it keeps the original behavior exactly.
-async def extract_calculation_from_email(parsed_email: dict, max_parts: int = 4, on_event=None) -> list[dict]:
+async def extract_calculation_from_email(parsed_email: dict, max_parts: int = 8, on_event=None) -> list[dict]:
     email_text = _build_email_text(parsed_email)
     images = _normalize_image_attachments(parsed_email.get("attachments") or [])
     if on_event is not None:
@@ -173,7 +184,7 @@ async def extract_calculation_from_email(parsed_email: dict, max_parts: int = 4,
     for part in parts:
         if not _has_calculation_relevant_value(part):
             continue
-        results.append(part)
+        results.append(_with_plain_quantity(part))
         if len(results) >= max(1, max_parts):
             break
 
@@ -188,3 +199,75 @@ async def extract_calculation_from_email(parsed_email: dict, max_parts: int = 4,
         }
         for index, part in enumerate(results)
     ]
+
+
+# Every picture in an email, also the ones placed inside the text: Outlook
+# sends those as multipart/related parts that the stored attachment list
+# (email_processing.py, one level deep on purpose - it is what the Email
+# Details window lists) does not reach. Only for reading; nothing stored.
+def email_images(raw: bytes, is_msg: bool, parsed_email: dict) -> list[dict]:
+    if is_msg:
+        return _normalize_image_attachments(parsed_email.get("attachments") or [])
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    found = []
+    for part in message.walk():
+        if part.get_content_maintype() != "image":
+            continue
+        try:
+            data = part.get_content()
+        except Exception:  # noqa: BLE001 - a broken image part is skipped
+            continue
+        if isinstance(data, bytes):
+            found.append({"filename": part.get_filename() or "inline", "content_type": part.get_content_type(), "buffer": data, "size": len(data)})
+    return _normalize_image_attachments(found)
+
+
+# The enquiry email next to drawings / STEP files (main.py's
+# /api/emails/{id}/enquiry): every part it describes, with everything it
+# says about it - also a part that only has a quantity, which the
+# email-only source above leaves out because nothing can be calculated
+# from it alone. Same two-stage reading (candidates, then validation) and
+# the same summary lines the drawing reader writes, so the page fills its
+# fields with the parser it already has.
+async def read_email_parts(parsed_email: dict, images: list[dict]) -> list[dict]:
+    parts = await openai_client.extract_calculation_from_email(_build_email_text(parsed_email), images)
+    keys = [key for key, _ in _ALWAYS_PRESENT_FIELDS + _OMIT_IF_ABSENT_FIELDS]
+    out = []
+    for part in parts:
+        if not any((part.get(key) or "").strip() for key in keys):
+            continue
+        quantity = quantity_number(part.get("annualQuantity"))
+        part = _with_plain_quantity(part)
+        out.append(
+            {
+                "summary": _render_part_summary(part),
+                "partNumber": (part.get("partNumber") or "").strip(),
+                "partName": (part.get("partName") or "").strip(),
+                "annualQuantity": quantity,
+            }
+        )
+    return out
+
+
+# "25,000 pcs" / "18.000 Stk" / "ca. 4.000 Stück" / "15k" / "1,5 Mio." ->
+# whole pieces; a range or anything unclear -> None (left for the user).
+def quantity_number(text) -> int | None:
+    raw = str(text or "").strip().lower()
+    if not raw or re.search(r"\d\s*[-–]\s*\d", raw):
+        return None
+    match = re.search(r"(\d[\d.,' ]*)\s*(k|tsd\.?|tausend|mio\.?|million(?:en)?)?\b", raw)
+    if not match:
+        return None
+    number, unit = match.group(1).strip().replace(" ", "").replace("'", ""), (match.group(2) or "")
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", number):
+        value = float(re.sub(r"[.,]", "", number))
+    elif re.fullmatch(r"\d+([.,]\d+)?", number):
+        value = float(number.replace(",", "."))
+    else:
+        return None
+    if unit.startswith(("k", "tsd", "tausend")):
+        value *= 1000
+    elif unit.startswith(("mio", "million")):
+        value *= 1_000_000
+    value = round(value)
+    return value if value > 0 else None

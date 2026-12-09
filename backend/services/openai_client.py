@@ -27,6 +27,7 @@ from prompts.email_extraction_prompt import (
     build_email_validation_user_text,
 )
 from prompts.email_enquiry_prompt import EMAIL_ENQUIRY_SYSTEM_PROMPT, build_email_enquiry_user_text
+from prompts.step_name_prompt import STEP_NAME_SYSTEM_PROMPT, build_step_name_user_text
 from services.norm_text import normalize_ofl_designation
 
 _client: AsyncOpenAI | None = None
@@ -592,6 +593,43 @@ async def read_enquiry_from_email(email_text: str, language: str) -> dict:
         **{key: str(data.get(key) or "").strip() for key in ("company", "person", "address")},
         "parts": [p for p in parts if p["quantity"] > 0],
     }
+
+
+_STEP_NAME_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {"name": {"type": "string"}},
+    "required": ["name"],
+    "additionalProperties": False,
+}
+
+
+# The part name in one STEP file's product line (services/step_name.py).
+# A few words of text, so "low" reasoning and a small budget are plenty.
+async def name_step_part(product_line: str, file_name: str) -> str:
+    client = _get_client()
+
+    async def call():
+        return await client.chat.completions.create(
+            model=_model_name(),
+            messages=[
+                {"role": "system", "content": STEP_NAME_SYSTEM_PROMPT},
+                {"role": "user", "content": build_step_name_user_text(product_line, file_name)},
+            ],
+            reasoning_effort="low",
+            max_completion_tokens=2048,
+            response_format={
+                "type": "json_schema",
+                "json_schema": {"name": "step_name", "schema": _STEP_NAME_JSON_SCHEMA, "strict": True},
+            },
+        )
+
+    response = await _with_retry(call)
+    _log_usage("step name", response)
+    raw = (response.choices[0].message.content or "").strip() if response.choices else ""
+    try:
+        return str(json.loads(raw).get("name") or "").strip()
+    except (json.JSONDecodeError, AttributeError) as error:
+        raise RuntimeError("Naming the STEP part returned malformed JSON.") from error
 
 
 # Translates a raw OpenAI/SDK error into one consistent user-facing

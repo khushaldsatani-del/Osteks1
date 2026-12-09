@@ -16,7 +16,7 @@ import "./offerBuilder.css";
 // calculation, the fixed values and the customer / letter texts open on
 // top. The state lives in Work Place (useOfferStore there), so an uploaded
 // drawing can fill a part in; the offer letter is opened by Work Place too.
-const OfferBuilder = ({ store, layer, onLayer, onViewOffer, onNewOffer, onSave, saveState }) => {
+const OfferBuilder = ({ store, layer, onLayer, onViewOffer, onNewOffer, onClearAll, clearDisabled, onSave, saveState }) => {
   const { t, language } = useT();
   const { state, dispatch, offer, settings, results, selected, result } = store;
   const process = state.process;
@@ -47,6 +47,8 @@ const OfferBuilder = ({ store, layer, onLayer, onViewOffer, onNewOffer, onSave, 
           onAdd={() => dispatch({ type: "addPart" })}
           onDuplicate={(id) => dispatch({ type: "duplicatePart", id, suffix: t("parts.copySuffix") })}
           onRemove={(id) => window.confirm(t("confirm.removePart")) && dispatch({ type: "removePart", id })}
+          onClearAll={onClearAll && (() => window.confirm(t("confirm.clearAll")) && onClearAll())}
+          clearDisabled={clearDisabled}
         />
 
         <div className="workarea" key={selected.id}>

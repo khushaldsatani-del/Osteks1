@@ -10,3 +10,6 @@ extract-msg>=0.56.1
 html2text>=2025.4.15
 google-cloud-storage>=2.18.0
 openpyxl>=3.1.5
+# STEP (.step/.stp) 3D files: exact surface, volume and thickness from the
+# geometry (services/step_reader.py) - OpenCascade, no AI
+cadquery-ocp==8.0.1.1.0

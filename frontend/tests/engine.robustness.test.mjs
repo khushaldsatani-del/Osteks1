@@ -59,11 +59,22 @@ test("KTL: a negative surface is rejected, not priced", () => {
 
 test("KTL: names exactly what is still missing", () => {
   const r = calcKtl({ ...emptyKtlPart() }, DEFAULT_SETTINGS.ktl);
-  assert.deepEqual(r.missing, ["surfaceMm2", "quantity", "loadMinutes", "workers"]);
+  // workers: 2 from the settings when nothing is typed (user, 2026-12-06)
+  assert.deepEqual(r.missing, ["surfaceMm2", "quantity", "loadMinutes"]);
   const onlyQty = calcKtl({ ...KTL_OK, quantity: "" }, DEFAULT_SETTINGS.ktl);
   assert.deepEqual(onlyQty.missing, ["quantity"]);
   assert.equal(onlyQty.calculatedPrice, null);
   assert.deepEqual(calcKtl(KTL_OK, DEFAULT_SETTINGS.ktl).missing, []);
+});
+
+test("KTL workers: 2 when empty, a typed number counts, a typed 0 stays 0", () => {
+  const two = calcKtl({ ...KTL_OK, workers: "" }, DEFAULT_SETTINGS.ktl);
+  const typedTwo = calcKtl({ ...KTL_OK, workers: "2" }, DEFAULT_SETTINGS.ktl);
+  assert.equal(two.calculatedPrice, typedTwo.calculatedPrice);
+  const three = calcKtl({ ...KTL_OK, workers: "3" }, DEFAULT_SETTINGS.ktl);
+  assert.ok(three.calculatedPrice > two.calculatedPrice);
+  const zero = calcKtl({ ...KTL_OK, workers: "0" }, DEFAULT_SETTINGS.ktl);
+  assert.equal(zero.calculatedPrice, null);
 });
 
 test("Powder: names what is missing; price needs part length and parts per hook", () => {

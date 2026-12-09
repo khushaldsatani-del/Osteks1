@@ -443,6 +443,44 @@
   flex-shrink: 0;
 }
 
+/* "from the email" / "from parts.zip" - a file that was inside one */
+.upload-confirm-file-origin {
+  padding: 0 6px;
+
+  border-radius: 999px;
+
+  background: #e1f7f3;
+
+  font-size: 8.5px;
+
+  color: #0f8a7c;
+
+  white-space: nowrap;
+
+  flex-shrink: 0;
+}
+
+/* while an email or ZIP file of the drop is being opened */
+.upload-unpacking {
+  display: flex;
+
+  align-items: center;
+
+  gap: 8px;
+
+  margin-top: 10px;
+
+  padding: 8px 10px;
+
+  border-radius: 10px;
+
+  background: #f0fbf9;
+
+  font-size: 11px;
+
+  color: #0f8a7c;
+}
+
 
 .upload-confirm-actions {
   display: flex;
