@@ -26,6 +26,7 @@ from services.memo import TTLCache
 from services.email_extraction import email_images, extract_calculation_from_email, read_email_parts
 from services.email_files import FilesTooBig, email_files
 from services.step_name import step_part_name
+from services import step_guard, step_jobs
 from services.email_processing import detect_email_kind, parse_email_buffer
 from services.kb_db import init_kb_schema
 from services.openai_client import describe_extraction_error, extract_drawing_info, read_enquiry_from_email
@@ -125,81 +126,125 @@ def _content_disposition(filename: str) -> str:
     return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(filename)}'
 
 
-# Memory sets the ceiling, not Cloud Run: reading needs ~450 MB + ~12 MB per
-# MB of file (measured: 17 MB -> 0.65 GB, 43 MB -> 0.95 GB, 124 MB -> 2.2 GB),
-# and the service has 2 GiB - a bigger file would take the server down.
-# Keep in sync with MAX_STEP_MB in frontend/src/components/Upload/unpackFiles.js.
+# Files this size are still read right here; bigger ones go to the STEP
+# worker (services/step_jobs.py). Memory is watched either way
+# (services/step_guard.py): how much a reading needs depends on the part,
+# not the file size (43 MB -> 0.95 GB, an 80 MB part with many holes -> 3 GB).
+# Keep in sync with MAX_DIRECT_MB in frontend/src/components/Upload/extractStep.js.
 MAX_STEP_FILE_BYTES = 80 * 1024 * 1024
 
 
-def _gunzip_capped(stream, limit: int) -> bytes:
-    # stops as soon as `limit` bytes are out - the caller then answers too_big
-    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    out = bytearray()
-    while len(out) < limit:
-        chunk = stream.read(1024 * 1024)
-        if not chunk:
-            break
-        out += inflater.decompress(chunk, limit - len(out))
-        while inflater.unconsumed_tail and len(out) < limit:
-            out += inflater.decompress(inflater.unconsumed_tail, limit - len(out))
-    if len(out) < limit:
-        out += inflater.flush()
-    return bytes(out)
+def _step_error(code: str) -> JSONResponse:
+    status = {"too_big": 413, "unavailable": 503, "wrong_type": 400}.get(code, 422)
+    return JSONResponse(status_code=status, content={"error": code})
 
 
 # A 3D STEP file -> exact surface, volume, measured sheet thickness, size,
 # part name and a mesh for the 3D view (services/step_reader.py). Computed
 # from the geometry: no AI, no OpenAI cost. Plain `def`, so FastAPI runs
-# the slow OpenCascade work (up to ~30 s for a big file) in a worker thread
-# instead of blocking every other request. Errors are codes the page
-# translates (wrong_type, too_big, not_readable, no_geometry, unavailable).
+# the slow OpenCascade work in a worker thread instead of blocking every
+# other request; the reading itself runs in a watched child process, so a
+# part too heavy for this server's memory answers too_complex instead of
+# restarting the server. Errors are codes the page translates (wrong_type,
+# too_big, too_complex, not_readable, no_geometry, unavailable).
 @app.post("/api/extract-step")
 def extract_step(file: UploadFile | None = File(None), gzipped: bool = Form(False)):
     if not file or not file.filename:
-        return JSONResponse(status_code=400, content={"error": "wrong_type"})
+        return _step_error("wrong_type")
     name = file.filename
     if name.rsplit(".", 1)[-1].lower() not in ("step", "stp"):
-        return JSONResponse(status_code=400, content={"error": "wrong_type"})
-    if gzipped:
-        # The page sends STEP files gzip-compressed: Cloud Run refuses any
-        # request over 32 MB, and STEP text shrinks ~5-8x. Unpacked in
-        # pieces, so a forged file can't grow past the limit in memory.
-        try:
-            raw = _gunzip_capped(file.file, MAX_STEP_FILE_BYTES + 1)
-        except (OSError, EOFError, zlib.error):
-            return JSONResponse(status_code=422, content={"error": "not_readable"})
-    else:
-        raw = file.file.read(MAX_STEP_FILE_BYTES + 1)
-    if len(raw) > MAX_STEP_FILE_BYTES:
-        return JSONResponse(status_code=413, content={"error": "too_big"})
+        return _step_error("wrong_type")
 
-    # Imported here, not at the top: if the CAD library ever fails to load
-    # on a server, only STEP uploads say so - drawings, emails and every
-    # other page keep working.
-    try:
-        from services.step_reader import analyse
-    except Exception as error:  # noqa: BLE001
-        print("STEP reader unavailable:", repr(error))
-        return JSONResponse(status_code=503, content={"error": "unavailable"})
-
-    # OpenCascade only reads from a path; the copy is deleted right after
     tmp_dir = Path(tempfile.mkdtemp(prefix="osteks_step_"))
     try:
         path = tmp_dir / "upload.step"
-        path.write_bytes(raw)
+        # The page sends STEP files gzip-compressed (Cloud Run refuses any
+        # request over 32 MB, STEP text shrinks ~4x); unpacked in pieces
+        # straight to disk, so a forged file can't grow past the limit.
         try:
-            result = analyse(path, raw)
-        except ValueError as error:
-            return JSONResponse(status_code=422, content={"error": str(error)})
-        except Exception as error:  # noqa: BLE001
-            print("STEP reading failed:", repr(error))
-            return JSONResponse(status_code=422, content={"error": "not_readable"})
+            size = step_guard.save_upload(file.file, path, MAX_STEP_FILE_BYTES, gzipped)
+        except (OSError, EOFError, zlib.error):
+            return _step_error("not_readable")
+        if size > MAX_STEP_FILE_BYTES:
+            return _step_error("too_big")
+        try:
+            result = step_guard.read_step(path)
+        except step_guard.StepError as error:
+            return _step_error(error.code)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     result["uploadName"] = name
-    result["uploadBytes"] = len(raw)
+    result["uploadBytes"] = size
     return result
+
+
+# --- STEP worker (big files; services/step_jobs.py, backend/step_job.py) ---
+# The page asks whether a worker is set up, sends the compressed file in
+# 16 MB pieces (Cloud Run refuses requests over 32 MB), starts the job and
+# polls until it's done. Without a worker, big files use /api/extract-step.
+
+
+class StepJobBody(BaseModel):
+    fileName: str = ""
+    parts: int = 0
+
+
+def _job_error(error: Exception) -> JSONResponse:
+    code = getattr(error, "code", "unavailable")
+    status = {"not_found": 404, "too_big": 413}.get(code, 503)
+    return JSONResponse(status_code=status, content={"error": code})
+
+
+@app.get("/api/step-jobs/config")
+async def step_jobs_config():
+    return {
+        "available": step_jobs.available(),
+        "directMb": MAX_STEP_FILE_BYTES // (1024 * 1024),
+        "maxMb": step_jobs.MAX_JOB_STEP_BYTES // (1024 * 1024),
+    }
+
+
+@app.post("/api/step-jobs")
+async def create_step_job(body: StepJobBody):
+    if not step_jobs.available():
+        return JSONResponse(status_code=503, content={"error": "unavailable"})
+    if body.fileName.rsplit(".", 1)[-1].lower() not in ("step", "stp"):
+        return _step_error("wrong_type")
+    try:
+        return {"jobId": await asyncio.to_thread(step_jobs.create_job, body.fileName[:300])}
+    except Exception as error:  # noqa: BLE001
+        print("Creating a STEP job failed:", repr(error))
+        return _job_error(error)
+
+
+@app.put("/api/step-jobs/{job_id}/parts/{index}")
+async def put_step_job_part(job_id: str, index: int, request: Request):
+    data = await request.body()
+    try:
+        await asyncio.to_thread(step_jobs.put_part, job_id, index, data)
+        return {"ok": True}
+    except Exception as error:  # noqa: BLE001
+        print("Storing a STEP piece failed:", repr(error))
+        return _job_error(error)
+
+
+@app.post("/api/step-jobs/{job_id}/start")
+async def start_step_job(job_id: str, body: StepJobBody):
+    try:
+        await asyncio.to_thread(step_jobs.start_job, job_id, body.parts)
+        return {"state": "queued"}
+    except Exception as error:  # noqa: BLE001
+        print("Starting a STEP job failed:", repr(error))
+        return _job_error(error)
+
+
+@app.get("/api/step-jobs/{job_id}")
+async def get_step_job(job_id: str):
+    try:
+        return await asyncio.to_thread(step_jobs.job_answer, job_id)
+    except Exception as error:  # noqa: BLE001
+        print("Reading a STEP job failed:", repr(error))
+        return _job_error(error)
 
 
 class StepNameBody(BaseModel):

@@ -36,6 +36,20 @@ steps:
       - --allow-unauthenticated
       - --quiet
 
+  # The STEP worker (Cloud Run Job "osteks1-step-reader", backend/step_job.py)
+  # runs the same image, so it gets the new one too - otherwise it would keep
+  # reading with old code. Until the job is set up (backend/README.md, "STEP
+  # worker"), this step only says so and the deploy above still counts.
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: bash
+    args:
+      - -c
+      - >-
+        gcloud run jobs update osteks1-step-reader
+        --image=gcr.io/$PROJECT_ID/osteks1:$COMMIT_SHA
+        --region=europe-west1 --quiet
+        || echo "STEP worker job not set up yet - skipped"
+
 images:
   - gcr.io/$PROJECT_ID/osteks1:$COMMIT_SHA
 

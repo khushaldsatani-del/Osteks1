@@ -697,7 +697,9 @@ const de = {
     },
     "err": {
       "wrong_type": "Bitte eine .step- oder .stp-Datei hochladen.",
-      "too_big": "Datei ist größer als 80 MB.",
+      "too_big": "Die Datei ist zu groß (max. 80 MB, mit dem STEP-Leser 500 MB).",
+      "too_complex": "Dieses Teil ist zu komplex für den Arbeitsspeicher des Servers – das Lesen wurde abgebrochen, damit der Server weiterläuft.",
+      "too_slow": "Das Lesen hat zu lange gedauert und wurde abgebrochen.",
       "not_readable": "Die Datei konnte nicht als STEP gelesen werden.",
       "no_geometry": "Die STEP-Datei enthält keine Geometrie.",
       "http": "Fehler {status}",
@@ -818,6 +820,9 @@ const de = {
       "tooMany": "Höchstens {max} STEP-Dateien auf einmal – {skipped} Datei(en) wurden nicht gelesen."
     },
     "progress": "STEP-Datei wird gelesen",
+    "phase_upload": "STEP-Datei wird hochgeladen ({percent} %)",
+    "phase_queued": "STEP-Leser wird gestartet …",
+    "phase_running": "STEP-Datei wird gelesen – große Dateien dauern einige Minuten",
     "fileOf": "STEP-Datei {current} von {total}"
   },
 };

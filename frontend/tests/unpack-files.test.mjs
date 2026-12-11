@@ -75,7 +75,7 @@ test("problems reading the email are passed on; the email itself is still used",
 
 test("a second email, a file too big and unknown files are all reported", async () => {
   const big = file("huge.stp");
-  Object.defineProperty(big, "size", { value: 101 * 1024 * 1024 });
+  Object.defineProperty(big, "size", { value: 501 * 1024 * 1024 }); // over the STEP worker's 500 MB
   const found = await collectUpload([file("a.eml"), file("b.msg"), big, file("list.xlsx")], { readEmail: noEmail });
   assert.equal(found.email.name, "a.eml");
   assert.deepEqual(found.steps, []);

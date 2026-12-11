@@ -36,7 +36,8 @@ Server starts on `http://localhost:5001` (override with `PORT` in `.env`). The f
 - `PATCH /api/documents/{id}/status`, `DELETE /api/documents/{id}` — All Documents' status dropdown / row delete.
 
 **3D STEP files** (no AI, no OpenAI cost):
-- `POST /api/extract-step` — multipart `file` (`.step`/`.stp`, up to 80 MB, sent gzip-compressed with `gzipped=true` because Cloud Run refuses requests over 32 MB). `services/step_reader.py` (OpenCascade via `cadquery-ocp`) returns the exact surface, volume, measured sheet thickness (`sure`/`likely`/`unsure`), smallest box (L × W × H), the part name from the STEP header and a mesh for the 3D view. Errors are codes: `wrong_type`, `too_big`, `not_readable`, `no_geometry`, `unavailable`. The library is imported inside the endpoint, so if it ever fails to load only STEP uploads report it. A 19 MB customer file takes ~30–60 s and well under the service's 2 GiB.
+- `POST /api/extract-step` — multipart `file` (`.step`/`.stp`, up to 80 MB, sent gzip-compressed with `gzipped=true` because Cloud Run refuses requests over 32 MB). `services/step_reader.py` (OpenCascade via `cadquery-ocp`) returns the exact surface, volume, measured sheet thickness (`sure`/`likely`/`unsure`), smallest box (L × W × H), the part name from the STEP header and a mesh for the 3D view. The reading runs in a watched child process (`services/step_guard.py`): a part too heavy for the server's memory is stopped and answers `too_complex` instead of restarting the server. Errors are codes: `wrong_type`, `too_big`, `too_complex`, `too_slow`, `not_readable`, `no_geometry`, `unavailable`.
+- `GET /api/step-jobs/config`, `POST /api/step-jobs`, `PUT /api/step-jobs/{id}/parts/{n}`, `POST /api/step-jobs/{id}/start`, `GET /api/step-jobs/{id}` — the STEP worker for big files (see "STEP worker" below).
 
 **Emails** (storage + link only — **never** sent to OpenAI or any AI; see the business rule below):
 - `POST /api/emails/upload` — multipart, `email` file (`.eml` or Outlook `.msg`) + `document_id` field. Parses and stores the email + its attachments, links it to that document (one email per document). Returns full detail.
@@ -73,6 +74,35 @@ Server starts on `http://localhost:5001` (override with `PORT` in `.env`). The f
 | `services/test_reports_db.py` | `test_reports` / `test_report_images` schema + `init_test_reports_schema()`. |
 | `services/test_reports_repo.py` | CRUD for `test_reports`, plus `test_report_images` bookkeeping (record/delete/ownership-check) used by the image endpoints. |
 | `services/gcs_storage.py` | Google Cloud Storage upload / download / delete for test-report photos — see below. |
+
+## STEP worker (big STEP files, up to 500 MB)
+
+Memory, not file size, decides whether a STEP file can be read: a 43 MB customer file needs ~1 GB, an 80 MB part with many holes 3 GB, a 325 MB one ~10 GB (measured 2026-12-11). The main server has 2 GiB, so files over 25 MB (and any file too heavy for it) are read by the **STEP worker**: a Cloud Run **Job** running the same image with `python step_job.py`, 16 GiB and 4 CPUs, started once per file and off otherwise. The page sends the compressed file in 16 MB pieces through `/api/step-jobs` into the bucket (`step-jobs/<id>/`, deleted once the page has the answer), the main server starts the job, and the page polls until it's done. Without the job set up, the page reads files up to 80 MB on the main server as before.
+
+One-time setup (Cloud Shell, after the code with `step_job.py` is deployed):
+
+```bash
+REGION=europe-west1
+IMAGE=$(gcloud run services describe osteks1 --region=$REGION --format='value(spec.template.spec.containers[0].image)')
+SA=$(gcloud run services describe osteks1 --region=$REGION --format='value(spec.template.spec.serviceAccountName)')
+SA=${SA:-$(gcloud projects describe $(gcloud config get-value project) --format='value(projectNumber)')-compute@developer.gserviceaccount.com}
+BUCKET=$(gcloud run services describe osteks1 --region=$REGION --format=json | python3 -c "import sys,json; print(next(e['value'] for e in json.load(sys.stdin)['spec']['template']['spec']['containers'][0]['env'] if e['name']=='GCS_BUCKET_NAME'))")
+
+# 1. the worker itself
+gcloud run jobs create osteks1-step-reader --region=$REGION --image=$IMAGE \
+  --command=python --args=step_job.py --memory=16Gi --cpu=4 \
+  --task-timeout=3600 --max-retries=0 --service-account=$SA \
+  --set-env-vars=GCS_BUCKET_NAME=$BUCKET
+
+# 2. the main server may start it (only this job, with the file's id)
+gcloud run jobs add-iam-policy-binding osteks1-step-reader --region=$REGION \
+  --member=serviceAccount:$SA --role=roles/run.jobsExecutorWithOverrides
+
+# 3. tell the main server the job's name (keeps every other variable)
+gcloud run services update osteks1 --region=$REGION --update-env-vars=STEP_JOB_NAME=osteks1-step-reader
+```
+
+After that, every push to `main` also gives the job the new image (`cloudbuild.yaml`). Cost: only while a file is read, roughly 5–15 cents for a 300 MB file. Local testing without Google Cloud: start the backend with `STEP_JOB_LOCAL=1` - the worker then runs on this machine and keeps its files in a temporary folder.
 
 ## Google Cloud Storage setup (test-report photos)
 

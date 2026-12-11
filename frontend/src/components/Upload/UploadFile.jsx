@@ -205,10 +205,26 @@ const UploadFile = ({
       setStatus("loading");
       const started = Date.now();
       const expected = expectedStepSeconds(stepFile.size);
+      // a big file read by the STEP worker reports its phase: sent in
+      // pieces, worker starting, reading (slower than on a desktop)
+      const phase = { name: "direct", since: started, upload: 0 };
       const model = {
-        percent: () => 95 * (1 - Math.exp(-(Date.now() - started) / 1000 / expected)),
+        percent: () => {
+          if (phase.name === "upload") return 20 * phase.upload;
+          if (phase.name === "queued") return 22;
+          if (phase.name === "running") return 25 + 70 * (1 - Math.exp(-(Date.now() - phase.since) / 1000 / (expected * 2)));
+          return 95 * (1 - Math.exp(-(Date.now() - started) / 1000 / expected));
+        },
         stage: () => "step",
         indeterminate: () => false,
+      };
+      const onProgress = ({ phase: name, percent = 0 }) => {
+        if (name !== phase.name) phase.since = Date.now();
+        phase.name = name;
+        phase.upload = percent / 100;
+        if (progressRef.current) {
+          progressRef.current.stageLabel = t(`offerBuilder.step.phase_${name}`, { percent: Math.round(percent) });
+        }
       };
       progressRef.current = {
         model,
@@ -222,7 +238,7 @@ const UploadFile = ({
       setToast(buildToast("running"));
       try {
         // eslint-disable-next-line no-await-in-loop
-        const data = await extractStep(stepFile);
+        const data = await extractStep(stepFile, onProgress);
         setStatus("success");
         // eslint-disable-next-line no-await-in-loop
         await Promise.resolve(onStepResult?.(data, stepFile.name, index)).catch(() => {});
