@@ -697,7 +697,7 @@ const de = {
     },
     "err": {
       "wrong_type": "Bitte eine .step- oder .stp-Datei hochladen.",
-      "too_big": "Datei ist größer als 200 MB.",
+      "too_big": "Datei ist größer als 80 MB.",
       "not_readable": "Die Datei konnte nicht als STEP gelesen werden.",
       "no_geometry": "Die STEP-Datei enthält keine Geometrie.",
       "http": "Fehler {status}",

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import tempfile
+import zlib
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -124,7 +125,27 @@ def _content_disposition(filename: str) -> str:
     return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(filename)}'
 
 
-MAX_STEP_FILE_BYTES = 100 * 1024 * 1024  # real customer STEP files reach ~20 MB
+# Memory sets the ceiling, not Cloud Run: reading needs ~450 MB + ~12 MB per
+# MB of file (measured: 17 MB -> 0.65 GB, 43 MB -> 0.95 GB, 124 MB -> 2.2 GB),
+# and the service has 2 GiB - a bigger file would take the server down.
+# Keep in sync with MAX_STEP_MB in frontend/src/components/Upload/unpackFiles.js.
+MAX_STEP_FILE_BYTES = 80 * 1024 * 1024
+
+
+def _gunzip_capped(stream, limit: int) -> bytes:
+    # stops as soon as `limit` bytes are out - the caller then answers too_big
+    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = bytearray()
+    while len(out) < limit:
+        chunk = stream.read(1024 * 1024)
+        if not chunk:
+            break
+        out += inflater.decompress(chunk, limit - len(out))
+        while inflater.unconsumed_tail and len(out) < limit:
+            out += inflater.decompress(inflater.unconsumed_tail, limit - len(out))
+    if len(out) < limit:
+        out += inflater.flush()
+    return bytes(out)
 
 
 # A 3D STEP file -> exact surface, volume, measured sheet thickness, size,
@@ -134,13 +155,22 @@ MAX_STEP_FILE_BYTES = 100 * 1024 * 1024  # real customer STEP files reach ~20 MB
 # instead of blocking every other request. Errors are codes the page
 # translates (wrong_type, too_big, not_readable, no_geometry, unavailable).
 @app.post("/api/extract-step")
-def extract_step(file: UploadFile | None = File(None)):
+def extract_step(file: UploadFile | None = File(None), gzipped: bool = Form(False)):
     if not file or not file.filename:
         return JSONResponse(status_code=400, content={"error": "wrong_type"})
     name = file.filename
     if name.rsplit(".", 1)[-1].lower() not in ("step", "stp"):
         return JSONResponse(status_code=400, content={"error": "wrong_type"})
-    raw = file.file.read(MAX_STEP_FILE_BYTES + 1)
+    if gzipped:
+        # The page sends STEP files gzip-compressed: Cloud Run refuses any
+        # request over 32 MB, and STEP text shrinks ~5-8x. Unpacked in
+        # pieces, so a forged file can't grow past the limit in memory.
+        try:
+            raw = _gunzip_capped(file.file, MAX_STEP_FILE_BYTES + 1)
+        except (OSError, EOFError, zlib.error):
+            return JSONResponse(status_code=422, content={"error": "not_readable"})
+    else:
+        raw = file.file.read(MAX_STEP_FILE_BYTES + 1)
     if len(raw) > MAX_STEP_FILE_BYTES:
         return JSONResponse(status_code=413, content={"error": "too_big"})
 

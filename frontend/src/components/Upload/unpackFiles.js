@@ -14,9 +14,9 @@ export const ZIP_EXTENSIONS = ["zip"];
 // opened with 7-Zip (WebAssembly, loaded only when such a file comes)
 export const ARCHIVE_EXTENSIONS = ["7z", "rar"];
 
-// the server's limits (main.py: 30 MB per drawing, 100 MB per STEP file)
+// the server's limits (main.py: 30 MB per drawing, 80 MB per STEP file)
 const MAX_DRAWING_MB = 30;
-const MAX_STEP_MB = 100;
+const MAX_STEP_MB = 80; // the server's memory limit - see MAX_STEP_FILE_BYTES in backend/main.py
 // an archive that unpacks to more than this is not opened in the browser
 const MAX_UNZIPPED_MB = 500;
 
