@@ -36,6 +36,13 @@ const ExtractionProgressToast = ({ toast }) => {
             {fileCount > 1 ? `${toast.fileOfLabel ?? t("extractionProgress.fileOf", { current: fileIndex + 1, total: fileCount })} · ` : ""}
             {state === "error" ? errorMessage : fileName}
           </div>
+          {/* STEP files: size, time left, notes (UploadFile.jsx) */}
+          {state === "running" &&
+            toast.detailLines?.map((line) => (
+              <div key={line} className="xprogress-note">
+                {line}
+              </div>
+            ))}
         </div>
         {showPercent && <div className="xprogress-percent">{rounded}%</div>}
       </div>

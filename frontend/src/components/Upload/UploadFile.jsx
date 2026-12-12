@@ -5,7 +5,8 @@ import UploadInfoModal from "./UploadInfoModal";
 import ExtractionProgressToast from "../Extraction/ExtractionProgressToast";
 import { createExtractionProgress } from "../Extraction/extractionProgress";
 import { streamExtract, streamExtractEmail, ExtractionNetworkError } from "../Extraction/streamExtract";
-import { extractStep, expectedStepSeconds } from "./extractStep";
+import { extractStep } from "./extractStep";
+import { durationText, isLargeStep, rangeText, sizeText, stepEstimate, towards } from "./stepTime";
 import { uploadMode } from "./uploadMode";
 import { STEP_EXTENSIONS, collectUpload, extensionOf, nameList, needsUnpacking, originOf } from "./unpackFiles";
 import "./upload.css";
@@ -110,6 +111,7 @@ const UploadFile = ({
       fileName: run.fileName,
       stage: run.model.stage(),
       ...(run.stageLabel ? { stageLabel: run.stageLabel, fileOfLabel: run.fileOfLabel } : {}),
+      ...(run.details ? { detailLines: run.details() } : {}),
       indeterminate: run.model.indeterminate(),
       ...extra,
     };
@@ -195,7 +197,9 @@ const UploadFile = ({
   // STEP files one after another, after this drop's drawings / email.
   // `withSources`: drawings or an email came in the same drop, so a STEP
   // can pair with the part they filled. No AI - the progress card runs on
-  // the expected reading time (big files take ~30 s).
+  // the expected time (stepTime.js) and says it in words: size, time left,
+  // a note for large files and how long the files still waiting take.
+  const timeText = ({ key, vars }) => t(`offerBuilder.step.time.${key}`, vars);
   const processStepFiles = async (steps, withSources) => {
     if (!steps.length) return;
     onStepBatch?.(steps.length, { withSources });
@@ -204,16 +208,18 @@ const UploadFile = ({
       setFile(stepFile);
       setStatus("loading");
       const started = Date.now();
-      const expected = expectedStepSeconds(stepFile.size);
+      const estimate = stepEstimate(stepFile.size);
+      const laterSeconds = steps.slice(index + 1).reduce((sum, later) => sum + stepEstimate(later.size).total, 0);
       // a big file read by the STEP worker reports its phase: sent in
       // pieces, worker starting, reading (slower than on a desktop)
       const phase = { name: "direct", since: started, upload: 0 };
+      const seconds = (since) => (Date.now() - since) / 1000;
       const model = {
         percent: () => {
           if (phase.name === "upload") return 20 * phase.upload;
           if (phase.name === "queued") return 22;
-          if (phase.name === "running") return 25 + 70 * (1 - Math.exp(-(Date.now() - phase.since) / 1000 / (expected * 2)));
-          return 95 * (1 - Math.exp(-(Date.now() - started) / 1000 / expected));
+          if (phase.name === "running") return towards(seconds(phase.since), estimate.reading, 25, 90);
+          return towards(seconds(started), estimate.total, 0, 90);
         },
         stage: () => "step",
         indeterminate: () => false,
@@ -234,6 +240,28 @@ const UploadFile = ({
         stageLabel: t("offerBuilder.step.progress"),
         // "STEP file 2 of 5" - not "Drawing 2 of 5"
         fileOfLabel: t("offerBuilder.step.fileOf", { current: index + 1, total: steps.length }),
+        details: () => {
+          const left = estimate.total - seconds(started);
+          const lines = [
+            `${sizeText(stepFile.size)} · ${
+              left > 0
+                ? t("offerBuilder.step.time.left", { time: timeText(durationText(left)) })
+                : t("offerBuilder.step.time.over")
+            }`,
+          ];
+          if (isLargeStep(stepFile.size)) {
+            lines.push(t("offerBuilder.step.time.large", { time: timeText(rangeText(estimate.total)) }));
+          }
+          if (index + 1 < steps.length) {
+            lines.push(
+              t("offerBuilder.step.time.allLeft", {
+                count: steps.length - index,
+                time: timeText(durationText(Math.max(left, 0) + laterSeconds)),
+              })
+            );
+          }
+          return lines;
+        },
       };
       setToast(buildToast("running"));
       try {

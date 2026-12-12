@@ -823,8 +823,17 @@ const en = {
     "progress": "Reading STEP file",
     "phase_upload": "Uploading STEP file ({percent} %)",
     "phase_queued": "Starting the STEP reader …",
-    "phase_running": "Reading STEP file – large files take several minutes",
-    "fileOf": "STEP file {current} of {total}"
+    "phase_running": "Reading STEP file",
+    "fileOf": "STEP file {current} of {total}",
+    "time": {
+      "left": "{time} left",
+      "over": "taking longer than expected – complex parts need more time, still working",
+      "large": "Large file – this usually takes {time}. Please keep this tab open until it is done.",
+      "allLeft": "{count} STEP files still to read: {time} in total",
+      "underMinute": "less than a minute",
+      "minutes": "about {n} min",
+      "minuteRange": "{low}–{high} min"
+    }
   },
 };
 

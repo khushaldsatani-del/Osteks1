@@ -1,4 +1,5 @@
 import { BACKEND_URL } from "../../config";
+import { STEP_WORKER_FROM_BYTES } from "./stepTime";
 
 // One STEP (3D) file -> the server's geometry answer (services/step_reader.py,
 // no AI). Errors come back as codes the page translates: wrong_type,
@@ -16,10 +17,10 @@ const MB = 1024 * 1024;
 // so STEP files go gzip-compressed (STEP text shrinks ~4x); the server
 // unpacks them. Kept a little under 32 MB for the form's own bytes.
 const MAX_SENT_BYTES = 31 * MB;
-// Bigger files go to the STEP worker when one is set up (a separate
-// machine with much more memory, services/step_jobs.py) - the main server
-// stays free for everyone else. Smaller ones are quicker read directly.
-const WORKER_FROM_BYTES = 25 * MB;
+// Bigger files (STEP_WORKER_FROM_BYTES) go to the STEP worker when one is
+// set up (a separate machine with much more memory, services/step_jobs.py)
+// - the main server stays free for everyone else. Smaller ones are quicker
+// read directly.
 // pieces of the compressed file sent to the worker, one request each
 const PART_BYTES = 16 * MB;
 const POLL_MS = 3000;
@@ -147,7 +148,7 @@ export async function extractStep(file, onProgress) {
   const packed = await gzipped(file).catch(() => null);
   const worker = config.available && packed && file.size <= config.maxMb * MB;
   let data;
-  if (worker && file.size > WORKER_FROM_BYTES) {
+  if (worker && file.size > STEP_WORKER_FROM_BYTES) {
     data = await readWithWorker(file, packed, onProgress);
   } else {
     if (file.size > config.directMb * MB) throw new StepReadError("too_big");
@@ -182,7 +183,3 @@ async function stepPartName(productLine, fileName) {
     return null;
   }
 }
-
-// Rough reading time: OpenCascade needs about 1.6 s per MB (measured on
-// real customer files: 11 MB ~17 s, 19 MB ~32 s), at least a second.
-export const expectedStepSeconds = (bytes) => Math.max(1, (bytes / (1024 * 1024)) * 1.6);

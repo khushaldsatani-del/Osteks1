@@ -822,8 +822,17 @@ const de = {
     "progress": "STEP-Datei wird gelesen",
     "phase_upload": "STEP-Datei wird hochgeladen ({percent} %)",
     "phase_queued": "STEP-Leser wird gestartet …",
-    "phase_running": "STEP-Datei wird gelesen – große Dateien dauern einige Minuten",
-    "fileOf": "STEP-Datei {current} von {total}"
+    "phase_running": "STEP-Datei wird gelesen",
+    "fileOf": "STEP-Datei {current} von {total}",
+    "time": {
+      "left": "noch {time}",
+      "over": "dauert länger als erwartet – komplexe Teile brauchen mehr Zeit, läuft noch",
+      "large": "Große Datei – das dauert meist {time}, bitte diesen Tab offen lassen, bis es fertig ist.",
+      "allLeft": "Noch {count} STEP-Dateien zu lesen: insgesamt {time}",
+      "underMinute": "weniger als eine Minute",
+      "minutes": "ca. {n} Min.",
+      "minuteRange": "{low}–{high} Min."
+    }
   },
 };
 
