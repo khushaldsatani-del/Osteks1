@@ -17,6 +17,28 @@ const HIGH = 1.5;
 
 export const isLargeStep = (bytes) => bytes > STEP_WORKER_FROM_BYTES;
 
+// Big files read on the STEP worker at the same time - each its own run of
+// the Cloud Run Job (own machine). Small files take turns on the main server.
+export const STEP_PARALLEL = 3;
+
+// Seconds until every file of a drop is read. items: { left, large } with
+// the files being read first, then the waiting ones in order. Big files
+// share the worker lanes, small ones queue on the main server - both run
+// at the same time, so the longer of the two is the answer.
+export function batchSecondsLeft(items) {
+  const lanes = new Array(STEP_PARALLEL).fill(0);
+  let direct = 0;
+  for (const item of items) {
+    if (!item.large) {
+      direct += item.left;
+      continue;
+    }
+    const lane = lanes.indexOf(Math.min(...lanes));
+    lanes[lane] += item.left;
+  }
+  return Math.max(direct, ...lanes);
+}
+
 // seconds: reading alone, and everything (upload, worker start, reading)
 export function stepEstimate(bytes) {
   const mb = bytes / MB;

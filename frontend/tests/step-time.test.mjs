@@ -2,7 +2,7 @@
 // long it takes, and the bar follows that time without ever claiming done.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { durationText, isLargeStep, rangeText, sizeText, stepEstimate, towards } from "../src/components/Upload/stepTime.js";
+import { STEP_PARALLEL, batchSecondsLeft, durationText, isLargeStep, rangeText, sizeText, stepEstimate, towards } from "../src/components/Upload/stepTime.js";
 
 const MB = 1024 * 1024;
 
@@ -39,4 +39,17 @@ test("the bar moves steadily to its mark, then only creeps and stays below 97 %"
   const later = towards(300, 100, 25, 90);
   assert.ok(later > 90 && later < 97);
   assert.ok(towards(10_000, 100, 25, 90) <= 97);
+});
+
+test("several big files share the worker lanes, small ones queue on the main server", () => {
+  assert.equal(STEP_PARALLEL, 3);
+  const big = (left) => ({ left, large: true });
+  const small = (left) => ({ left, large: false });
+  // three big files at once: as long as the slowest
+  assert.equal(batchSecondsLeft([big(300), big(200), big(100)]), 300);
+  // a fourth waits for the first free lane (the 100 s one)
+  assert.equal(batchSecondsLeft([big(300), big(200), big(100), big(250)]), 350);
+  // small files one after another, next to the big ones
+  assert.equal(batchSecondsLeft([big(100), small(40), small(80)]), 120);
+  assert.equal(batchSecondsLeft([]), 0);
 });

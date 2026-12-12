@@ -57,7 +57,25 @@ async function call(path, options) {
   return data;
 }
 
-async function readDirectly(file, packed) {
+// The main server reads one STEP file at a time (and has little memory), so
+// files read directly take turns even when the page reads several big files
+// on the STEP worker at once.
+let directTurn = Promise.resolve();
+function oneAtATime(task) {
+  const run = directTurn.then(task, task);
+  directTurn = run.catch(() => {});
+  return run;
+}
+
+async function readDirectly(file, packed, onProgress) {
+  onProgress?.({ phase: "wait" });
+  return oneAtATime(() => {
+    onProgress?.({ phase: "direct" });
+    return sendDirectly(file, packed);
+  });
+}
+
+async function sendDirectly(file, packed) {
   const body = new FormData();
   if (packed) {
     body.append("file", packed, file.name);
@@ -141,9 +159,12 @@ async function readWithWorker(file, packed, onProgress) {
   throw new StepReadError("too_slow");
 }
 
-// onProgress({ phase: "upload" | "queued" | "running", percent }) - only for
-// files that go to the STEP worker
-export async function extractStep(file, onProgress) {
+// The geometry of one STEP file, without the AI name (stepPartName) - so
+// several big files can be read at the same time while the AI still only
+// ever answers one at a time. onProgress({ phase, percent }): "wait" /
+// "direct" on the main server; "upload" / "queued" / "running" on the
+// STEP worker.
+export async function readStep(file, onProgress) {
   const config = await stepJobConfig();
   const packed = await gzipped(file).catch(() => null);
   const worker = config.available && packed && file.size <= config.maxMb * MB;
@@ -153,22 +174,21 @@ export async function extractStep(file, onProgress) {
   } else {
     if (file.size > config.directMb * MB) throw new StepReadError("too_big");
     try {
-      data = await readDirectly(file, packed);
+      data = await readDirectly(file, packed, onProgress);
     } catch (error) {
       // too heavy for the main server's memory: the worker has more
       if (!(worker && error.code === "too_complex")) throw error;
       data = await readWithWorker(file, packed, onProgress);
     }
   }
-  data.clean_name = await stepPartName(data.part_name || data.product_id, file.name);
   return data;
 }
 
 // The part name in the CAD product line, picked by the AI on the server
-// ("9635347 ZB LI HALTER FPM BEV L 1 A ..." -> "HALTER FPM BEV L"); right
-// after the file's own reading, so STEP files stay one at a time. null =
-// not answered (older server, offline): the page keeps the line as before.
-async function stepPartName(productLine, fileName) {
+// ("9635347 ZB LI HALTER FPM BEV L 1 A ..." -> "HALTER FPM BEV L"). The
+// page asks for one name at a time, in file order. null = not answered
+// (older server, offline): the page keeps the line as before.
+export async function stepPartName(productLine, fileName) {
   if (!productLine) return "";
   try {
     const response = await fetch(`${BACKEND_URL}/api/step-name`, {

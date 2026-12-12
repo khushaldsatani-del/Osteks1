@@ -5,8 +5,8 @@ import UploadInfoModal from "./UploadInfoModal";
 import ExtractionProgressToast from "../Extraction/ExtractionProgressToast";
 import { createExtractionProgress } from "../Extraction/extractionProgress";
 import { streamExtract, streamExtractEmail, ExtractionNetworkError } from "../Extraction/streamExtract";
-import { extractStep } from "./extractStep";
-import { durationText, isLargeStep, rangeText, sizeText, stepEstimate, towards } from "./stepTime";
+import { readStep, stepPartName } from "./extractStep";
+import { STEP_PARALLEL, batchSecondsLeft, durationText, isLargeStep, rangeText, sizeText, stepEstimate, towards } from "./stepTime";
 import { uploadMode } from "./uploadMode";
 import { STEP_EXTENSIONS, collectUpload, extensionOf, nameList, needsUnpacking, originOf } from "./unpackFiles";
 import "./upload.css";
@@ -194,89 +194,190 @@ const UploadFile = ({
     }
   };
 
-  // STEP files one after another, after this drop's drawings / email.
-  // `withSources`: drawings or an email came in the same drop, so a STEP
-  // can pair with the part they filled. No AI - the progress card runs on
-  // the expected time (stepTime.js) and says it in words: size, time left,
-  // a note for large files and how long the files still waiting take.
+  // STEP files of one drop. Big ones (over 25 MB) are read on the STEP
+  // worker up to STEP_PARALLEL at the same time - each its own machine -
+  // while small ones take turns on the main server. The results still reach
+  // the offer in file order, and the AI part name is asked one file at a
+  // time. `withSources`: drawings or an email came in the same drop, so a
+  // STEP can pair with the part they filled. The progress card says in words
+  // what is happening: size, time left, a note for large files.
   const timeText = ({ key, vars }) => t(`offerBuilder.step.time.${key}`, vars);
   const processStepFiles = async (steps, withSources) => {
     if (!steps.length) return;
     onStepBatch?.(steps.length, { withSources });
-    for (let index = 0; index < steps.length; index += 1) {
-      const stepFile = steps[index];
-      setFile(stepFile);
-      setStatus("loading");
-      const started = Date.now();
-      const estimate = stepEstimate(stepFile.size);
-      const laterSeconds = steps.slice(index + 1).reduce((sum, later) => sum + stepEstimate(later.size).total, 0);
-      // a big file read by the STEP worker reports its phase: sent in
-      // pieces, worker starting, reading (slower than on a desktop)
-      const phase = { name: "direct", since: started, upload: 0 };
-      const seconds = (since) => (Date.now() - since) / 1000;
-      const model = {
-        percent: () => {
-          if (phase.name === "upload") return 20 * phase.upload;
-          if (phase.name === "queued") return 22;
-          if (phase.name === "running") return towards(seconds(phase.since), estimate.reading, 25, 90);
-          return towards(seconds(started), estimate.total, 0, 90);
-        },
+    setFile(steps[0]);
+    setStatus("loading");
+    const seconds = (since) => (Date.now() - since) / 1000;
+    const files = steps.map((file) => ({
+      file,
+      estimate: stepEstimate(file.size),
+      large: isLargeStep(file.size),
+      // waiting | reading | done | failed
+      state: "waiting",
+      phase: { name: "wait", since: Date.now(), upload: 0 },
+      started: 0,
+    }));
+    const single = files.length === 1;
+    const totalBytes = files.reduce((sum, f) => sum + f.file.size, 0);
+    const anyLarge = files.some((f) => f.large);
+    const batchEstimate = batchSecondsLeft(files.map((f) => ({ left: f.estimate.total, large: f.large })));
+
+    // a file read by the STEP worker reports its phase: sent in pieces,
+    // worker starting, reading; on the main server: waiting its turn, reading
+    const percentOf = (f) => {
+      if (f.state === "done" || f.state === "failed") return 100;
+      const { name, since, upload } = f.phase;
+      if (f.state === "waiting" || name === "wait") return 0;
+      if (name === "upload") return 20 * upload;
+      if (name === "queued") return 22;
+      if (name === "running") return towards(seconds(since), f.estimate.reading, 25, 90);
+      return towards(seconds(since), f.estimate.total, 0, 90);
+    };
+    const leftOf = (f) => {
+      if (f.state === "done" || f.state === "failed") return 0;
+      if (f.state === "waiting" || f.phase.name === "wait") return f.estimate.total;
+      const since = f.phase.name === "direct" ? f.phase.since : f.started;
+      return f.estimate.total - seconds(since);
+    };
+    const active = () => files.filter((f) => f.state === "reading" && f.phase.name !== "wait");
+    // all read: only the part names and adding them to the offer are left
+    const allRead = () => files.every((f) => f.state === "done" || f.state === "failed");
+    const phaseLabel = (f) => t(`offerBuilder.step.phase_${f.phase.name}`, { percent: Math.round(f.phase.upload * 100) });
+    const leftLine = (bytes, left) =>
+      `${sizeText(bytes)} · ${
+        left > 0 ? t("offerBuilder.step.time.left", { time: timeText(durationText(left)) }) : t("offerBuilder.step.time.over")
+      }`;
+
+    progressRef.current = {
+      model: {
+        percent: () => files.reduce((sum, f) => sum + percentOf(f), 0) / files.length,
         stage: () => "step",
         indeterminate: () => false,
-      };
-      const onProgress = ({ phase: name, percent = 0 }) => {
-        if (name !== phase.name) phase.since = Date.now();
-        phase.name = name;
-        phase.upload = percent / 100;
-        if (progressRef.current) {
-          progressRef.current.stageLabel = t(`offerBuilder.step.phase_${name}`, { percent: Math.round(percent) });
-        }
-      };
-      progressRef.current = {
-        model,
-        index,
-        total: steps.length,
-        fileName: stepFile.name,
-        stageLabel: t("offerBuilder.step.progress"),
-        // "STEP file 2 of 5" - not "Drawing 2 of 5"
-        fileOfLabel: t("offerBuilder.step.fileOf", { current: index + 1, total: steps.length }),
-        details: () => {
-          const left = estimate.total - seconds(started);
-          const lines = [
-            `${sizeText(stepFile.size)} · ${
-              left > 0
-                ? t("offerBuilder.step.time.left", { time: timeText(durationText(left)) })
-                : t("offerBuilder.step.time.over")
-            }`,
-          ];
-          if (isLargeStep(stepFile.size)) {
-            lines.push(t("offerBuilder.step.time.large", { time: timeText(rangeText(estimate.total)) }));
-          }
-          if (index + 1 < steps.length) {
-            lines.push(
-              t("offerBuilder.step.time.allLeft", {
-                count: steps.length - index,
-                time: timeText(durationText(Math.max(left, 0) + laterSeconds)),
-              })
-            );
-          }
+      },
+      // the whole drop is one bar: files run side by side, not one after another
+      index: 0,
+      total: 1,
+      get fileName() {
+        if (single) return files[0].file.name;
+        const done = files.filter((f) => f.state === "done" || f.state === "failed").length;
+        const names = active().map((f) => f.file.name).join(", ");
+        const count = t("offerBuilder.step.doneOf", { done, total: files.length });
+        return names ? `${count} · ${names}` : count;
+      },
+      get stageLabel() {
+        if (allRead()) return t("offerBuilder.step.finishing");
+        const now = active();
+        if (now.length > 1) return t("offerBuilder.step.parallel", { count: now.length });
+        if (now.length === 1) return phaseLabel(now[0]);
+        return t(single ? "offerBuilder.step.progress" : "offerBuilder.step.preparing");
+      },
+      details: () => {
+        if (allRead()) return [];
+        if (single) {
+          const lines = [leftLine(totalBytes, leftOf(files[0]))];
+          if (anyLarge) lines.push(t("offerBuilder.step.time.large", { time: timeText(rangeText(batchEstimate)) }));
           return lines;
-        },
-      };
-      setToast(buildToast("running"));
+        }
+        // the files being read hold their lanes, the waiting ones follow
+        const order = [...files.filter((f) => f.state === "reading"), ...files.filter((f) => f.state === "waiting")];
+        const left = batchSecondsLeft(order.map((f) => ({ left: Math.max(1, leftOf(f)), large: f.large })));
+        const overdue = active().some((f) => leftOf(f) <= 0);
+        const lines = [leftLine(totalBytes, overdue && left <= 1 ? 0 : left)];
+        if (anyLarge) lines.push(t("offerBuilder.step.time.largeMany", { time: timeText(rangeText(batchEstimate)) }));
+        return lines;
+      },
+    };
+    setToast(buildToast("running"));
+
+    const results = files.map(() => {
+      let resolve;
+      const promise = new Promise((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    });
+    const retry = [];
+    const readOne = async (index, allowRetry) => {
+      const f = files[index];
+      f.state = "reading";
+      f.started = Date.now();
+      f.phase = { name: f.large ? "upload" : "wait", since: Date.now(), upload: 0 };
       try {
-        // eslint-disable-next-line no-await-in-loop
-        const data = await extractStep(stepFile, onProgress);
-        setStatus("success");
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.resolve(onStepResult?.(data, stepFile.name, index)).catch(() => {});
-        setToast(buildToast(index + 1 >= steps.length ? "done" : "running"));
+        const data = await readStep(f.file, ({ phase: name, percent = 0 }) => {
+          if (name !== f.phase.name) f.phase.since = Date.now();
+          f.phase.name = name;
+          f.phase.upload = percent / 100;
+        });
+        f.state = "done";
+        results[index].resolve({ data });
       } catch (error) {
-        const code = error?.code ?? "not_readable";
-        setStatus("error");
-        onStepError?.(code, { fileName: stepFile.name });
-        setToast(buildToast("error", { errorMessage: t(`offerBuilder.step.err.${code}`) }));
+        // Google may refuse one more worker machine for a moment (quota):
+        // the file is read again once the others are done
+        if (allowRetry && error?.code === "unavailable") {
+          f.state = "waiting";
+          retry.push(index);
+          return;
+        }
+        f.state = "failed";
+        results[index].resolve({ error });
       }
+    };
+    const big = files.map((f, index) => index).filter((index) => files[index].large);
+    const small = files.map((f, index) => index).filter((index) => !files[index].large);
+    let nextBig = 0;
+    const bigLane = async () => {
+      while (nextBig < big.length) {
+        nextBig += 1;
+        // eslint-disable-next-line no-await-in-loop
+        await readOne(big[nextBig - 1], true);
+      }
+    };
+    const smallLane = async () => {
+      for (const index of small) {
+        // eslint-disable-next-line no-await-in-loop
+        await readOne(index, false);
+      }
+    };
+    const reading = Promise.all([...Array.from({ length: Math.min(STEP_PARALLEL, big.length) }, bigLane), smallLane()]).then(
+      async () => {
+        for (const index of retry) {
+          // eslint-disable-next-line no-await-in-loop
+          await readOne(index, false);
+        }
+      }
+    );
+
+    // in file order: name (AI, one at a time), then into the offer
+    let lastError = null;
+    let failed = 0;
+    const handling = (async () => {
+      for (let index = 0; index < files.length; index += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const { data, error } = await results[index].promise;
+        const fileName = files[index].file.name;
+        if (data) {
+          // eslint-disable-next-line no-await-in-loop
+          data.clean_name = await stepPartName(data.part_name || data.product_id, fileName);
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.resolve(onStepResult?.(data, fileName, index)).catch(() => {});
+        } else {
+          const code = error?.code ?? "not_readable";
+          failed += 1;
+          lastError = t(`offerBuilder.step.err.${code}`);
+          onStepError?.(code, { fileName });
+        }
+      }
+    })();
+    await Promise.all([reading, handling]);
+
+    // as before: the upload box ends on the drop's last file
+    setFile(steps[steps.length - 1]);
+    if (failed === files.length) {
+      setStatus("error");
+      setToast(buildToast("error", { errorMessage: lastError }));
+    } else {
+      setStatus("success");
+      setToast(buildToast("done"));
     }
   };
 
