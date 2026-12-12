@@ -37,7 +37,7 @@ Server starts on `http://localhost:5001` (override with `PORT` in `.env`). The f
 
 **3D STEP files** (no AI, no OpenAI cost):
 - `POST /api/extract-step` — multipart `file` (`.step`/`.stp`, up to 80 MB, sent gzip-compressed with `gzipped=true` because Cloud Run refuses requests over 32 MB). `services/step_reader.py` (OpenCascade via `cadquery-ocp`) returns the exact surface, volume, measured sheet thickness (`sure`/`likely`/`unsure`), smallest box (L × W × H), the part name from the STEP header and a mesh for the 3D view. The reading runs in a watched child process (`services/step_guard.py`): a part too heavy for the server's memory is stopped and answers `too_complex` instead of restarting the server. Errors are codes: `wrong_type`, `too_big`, `too_complex`, `too_slow`, `not_readable`, `no_geometry`, `unavailable`.
-- `GET /api/step-jobs/config`, `POST /api/step-jobs`, `PUT /api/step-jobs/{id}/parts/{n}`, `POST /api/step-jobs/{id}/start`, `GET /api/step-jobs/{id}` — the STEP worker for big files (see "STEP worker" below).
+- `GET /api/step-jobs/config`, `POST /api/step-jobs`, `PUT /api/step-jobs/{id}/parts/{n}`, `POST /api/step-jobs/{id}/start`, `GET /api/step-jobs/{id}`, `GET /api/step-jobs/{id}/result/{n}`, `DELETE /api/step-jobs/{id}` — the STEP worker for big files (see "STEP worker" below).
 
 **Emails** (storage + link only — **never** sent to OpenAI or any AI; see the business rule below):
 - `POST /api/emails/upload` — multipart, `email` file (`.eml` or Outlook `.msg`) + `document_id` field. Parses and stores the email + its attachments, links it to that document (one email per document). Returns full detail.
@@ -77,7 +77,7 @@ Server starts on `http://localhost:5001` (override with `PORT` in `.env`). The f
 
 ## STEP worker (big STEP files, up to 500 MB)
 
-Memory, not file size, decides whether a STEP file can be read: a 43 MB customer file needs ~1 GB, an 80 MB part with many holes 3 GB, a 325 MB one ~10 GB (measured 2026-12-11). The main server has 2 GiB, so files over 25 MB (and any file too heavy for it) are read by the **STEP worker**: a Cloud Run **Job** running the same image with `python step_job.py`, 16 GiB and 4 CPUs, started once per file and off otherwise. The page sends the compressed file in 16 MB pieces through `/api/step-jobs` into the bucket (`step-jobs/<id>/`, deleted once the page has the answer), the main server starts the job, and the page polls until it's done. Without the job set up, the page reads files up to 80 MB on the main server as before.
+Memory, not file size, decides whether a STEP file can be read: a 43 MB customer file needs ~1 GB, an 80 MB part with many holes 3 GB, a 325 MB one ~10 GB (measured 2026-12-11). The main server has 2 GiB, so files over 25 MB (and any file too heavy for it) are read by the **STEP worker**: a Cloud Run **Job** running the same image with `python step_job.py`, 16 GiB and 4 CPUs, started once per file and off otherwise. The page sends the compressed file in 16 MB pieces through `/api/step-jobs` into the bucket (`step-jobs/<id>/`, deleted once the page has the answer), the main server starts the job, and the page polls until it's done. The answer is stored compressed (`result.json.gz`) and the page fetches it in 16 MB pieces and unpacks it itself – the main server only passes the bytes on (unpacking a 70 MB answer there failed). Without the job set up, the page reads files up to 80 MB on the main server as before.
 
 One-time setup (Cloud Shell, after the code with `step_job.py` is deployed):
 

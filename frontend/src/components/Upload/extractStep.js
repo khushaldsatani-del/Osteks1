@@ -70,6 +70,41 @@ async function readDirectly(file, packed) {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The worker's answer can be far bigger than one response may be (Cloud Run:
+// 32 MB), so it comes compressed in pieces; joined and unpacked here. The
+// job is deleted only once the answer is complete - until then the pieces
+// can be fetched again.
+async function fetchWorkerResult(jobId, parts) {
+  const pieces = [];
+  for (let index = 0; index < parts; index += 1) {
+    let response;
+    // a short network hiccup must not throw away a 20-minute reading
+    for (let attempt = 1; !response; attempt += 1) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        response = await fetch(`${BACKEND_URL}/api/step-jobs/${jobId}/result/${index}`);
+      } catch {
+        if (attempt >= 5) throw new StepReadError("network");
+        // eslint-disable-next-line no-await-in-loop
+        await wait(POLL_MS);
+      }
+    }
+    if (!response.ok) throw new StepReadError("not_readable");
+    // eslint-disable-next-line no-await-in-loop
+    pieces.push(await response.blob());
+  }
+  let result;
+  try {
+    const unpacked = new Blob(pieces).stream().pipeThrough(new DecompressionStream("gzip"));
+    result = await new Response(unpacked).json();
+  } catch {
+    throw new StepReadError("not_readable");
+  }
+  // nothing to wait for: a job the page never deletes is swept after a day
+  fetch(`${BACKEND_URL}/api/step-jobs/${jobId}`, { method: "DELETE" }).catch(() => {});
+  return result;
+}
+
 async function readWithWorker(file, packed, onProgress) {
   const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const { jobId } = await call("/api/step-jobs", json({ fileName: file.name }));
@@ -98,7 +133,7 @@ async function readWithWorker(file, packed, onProgress) {
       if (error.code !== "network" || misses > 20) throw error;
       continue;
     }
-    if (answer.state === "done") return answer.result;
+    if (answer.state === "done") return fetchWorkerResult(jobId, answer.parts);
     if (answer.state === "failed") throw new StepReadError(answer.error || "not_readable");
     onProgress?.({ phase: answer.state === "running" ? "running" : "queued" });
   }

@@ -6,9 +6,13 @@
 #   part-000.gz ...  the compressed file in 16 MB pieces (Cloud Run refuses
 #                    requests over 32 MB), joined into upload.step.gz
 #   status.json      {"state": queued | running | done | failed, ...}
-#   result.json      the step_reader answer, once done
+#   result.json.gz   the step_reader answer, once done. The page fetches it
+#                    in 16 MB pieces as it is and unpacks it itself: the
+#                    main server never unpacks it - a 70 MB answer turned
+#                    into ~1 GB of Python objects there and failed
 # The worker itself is backend/step_job.py (same image as the main server).
 # With STEP_JOB_LOCAL=1 the same files live in a temporary folder instead.
+import gzip
 import json
 import os
 import re
@@ -27,6 +31,8 @@ MAX_PART_BYTES = 17 * 1024 * 1024  # the page sends 16 MB pieces
 MAX_PARTS = 32  # what one storage "compose" joins - 512 MB compressed
 # the biggest STEP file the worker unpacks (~4x the compressed size)
 MAX_JOB_STEP_BYTES = 500 * 1024 * 1024
+# pieces of the compressed answer, one response each (Cloud Run: max 32 MB)
+RESULT_PART_BYTES = 16 * 1024 * 1024
 # A job that never started (no worker, quota) or died without a word ends
 # as failed after this long, so the page doesn't wait forever.
 QUEUED_TIMEOUT_S = 15 * 60
@@ -73,8 +79,11 @@ class _LocalBlob:
         part.write_bytes(data.encode() if isinstance(data, str) else data)
         part.replace(self.path)
 
-    def download_as_bytes(self):
-        return self.path.read_bytes()
+    def download_as_bytes(self, start=None, end=None):
+        # like the bucket's: end is the last byte, included
+        with self.path.open("rb") as f:
+            f.seek(start or 0)
+            return f.read() if end is None else f.read(end - (start or 0) + 1)
 
     def open(self, mode="rb"):
         return self.path.open(mode)
@@ -191,9 +200,17 @@ def _run_worker(job_id: str) -> None:
         raise RuntimeError("No STEP worker configured (STEP_JOB_NAME).")
 
 
+def save_result(job_id: str, result: dict) -> int:
+    """The worker's answer, compressed (~6x smaller); returns its size."""
+    packed = gzip.compress(json.dumps(result).encode(), 6)
+    _blob(job_id, "result.json.gz").upload_from_string(packed, content_type="application/gzip")
+    return len(packed)
+
+
 def job_answer(job_id: str) -> dict:
-    """What the page polls: {state}, and once finished the result or the
-    error code - after which the job's files are deleted."""
+    """What the page polls: {state}; once done how many answer pieces to
+    fetch (the job is deleted when the page says it has them - a failed
+    fetch can be tried again), once failed the error code."""
     status = read_status(job_id)
     if status is None:
         raise JobError("not_found")
@@ -204,10 +221,27 @@ def job_answer(job_id: str) -> dict:
     if state == "running" and age > RUNNING_TIMEOUT_S:
         state, status["error"] = "failed", "too_slow"
     if state == "done":
-        result = json.loads(_blob(job_id, "result.json").download_as_bytes())
-        _delete_job(job_id)
-        return {"state": "done", "result": result}
+        size = int(status.get("resultBytes") or 0)
+        return {"state": "done", "parts": max(1, -(-size // RESULT_PART_BYTES))}
     if state == "failed":
         _delete_job(job_id)
         return {"state": "failed", "error": status.get("error") or "not_readable"}
     return {"state": state}
+
+
+def result_part(job_id: str, index: int) -> bytes:
+    """One piece of the compressed answer, passed on untouched."""
+    status = read_status(job_id)
+    if status is None or status.get("state") != "done":
+        raise JobError("not_found")
+    size = int(status.get("resultBytes") or 0)
+    start = index * RESULT_PART_BYTES
+    if index < 0 or start >= max(size, 1):
+        raise JobError("not_found")
+    end = min(start + RESULT_PART_BYTES, size) - 1
+    return _blob(job_id, "result.json.gz").download_as_bytes(start=start, end=end)
+
+
+def finish_job(job_id: str) -> None:
+    """The page has the answer: nothing of the job is kept."""
+    _delete_job(job_id)

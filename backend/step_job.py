@@ -4,7 +4,6 @@
 # server starts it with STEP_JOB_ID; the file and the answer go through the
 # storage bucket. Memory is still watched (services/step_guard.py), so even
 # a part too heavy for the worker ends as "too_complex" and not in silence.
-import json
 import os
 import shutil
 import sys
@@ -47,10 +46,8 @@ def main() -> int:
         result = step_guard.read_step(path, timeout_s=READ_TIMEOUT_S)
         result["uploadName"] = file_name
         result["uploadBytes"] = size
-        step_jobs._blob(job_id, "result.json").upload_from_string(
-            json.dumps(result), content_type="application/json"
-        )
-        step_jobs.write_status(job_id, state="done", fileName=file_name)
+        result_bytes = step_jobs.save_result(job_id, result)
+        step_jobs.write_status(job_id, state="done", fileName=file_name, resultBytes=result_bytes)
         print(f"STEP job {job_id}: {size // (1024 * 1024)} MB read in {time.time() - started:.0f} s", flush=True)
         return 0
     except step_guard.StepError as error:

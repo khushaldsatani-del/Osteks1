@@ -331,13 +331,13 @@ def _local_thickness(intersector, point, normal):
     if length < 1e-12:
         return None
     inward = gp_Dir(-normal[0] / length, -normal[1] / length, -normal[2] / length)
-    intersector.Perform(gp_Lin(gp_Pnt(*point), inward), 0.0, MAX_LOCAL_THICKNESS)
-    if not intersector.IsDone():
+    # The start face itself is hit at ~0, so the search starts at 0.01 mm.
+    # Only the nearest hit counts, and asking for just that one is about twice
+    # as fast on real parts as listing every hit along the ray
+    intersector.PerformNearest(gp_Lin(gp_Pnt(*point), inward), 0.01, MAX_LOCAL_THICKNESS)
+    if not intersector.IsDone() or intersector.NbPnt() == 0:
         return None
-    hits = [intersector.WParameter(i) for i in range(1, intersector.NbPnt() + 1)]
-    # The start face itself is hit at ~0; anything thinner than 0.01 mm is it
-    hits = [w for w in hits if w > 0.01]
-    return min(hits) if hits else None
+    return intersector.WParameter(1)
 
 
 # Points measured per part for the thickness map, spread by area
@@ -360,12 +360,13 @@ def _pick_by_area(tris, k):
     return picks or tris[:1]
 
 
-def _mesh_body(body, face_colors, sample_budget):
+def _mesh_body(body, body_area, face_colors, sample_budget):
     """Mesh for the 3D view plus, when sample_budget > 0, the thickness
-    measured at about that many points spread over the body by area."""
+    measured at about that many points spread over the body by area.
+    body_area comes from the measuring step - measuring it again here took
+    seconds on big parts."""
     positions, indices, faces, samples = [], [], [], {}
     intersector = None
-    body_area = _surface_area(body)
     if sample_budget:
         intersector = IntCurvesFace_ShapeIntersector()
         intersector.Load(body, 1e-6)
@@ -517,13 +518,19 @@ def _thickness_map(samples, faces, face_pairs):
     }
 
 
-def build_mesh(bodies, whole, face_colors, with_thickness):
-    """bodies: shapes; face_colors[i](face) -> '#rrggbb' or None."""
+def build_mesh(bodies, areas, whole, face_colors, with_thickness):
+    """bodies: shapes; areas[i]: their measured surface;
+    face_colors[i](face) -> '#rrggbb' or None."""
     box = _axis_box(whole)
     diag = (box["x"] ** 2 + box["y"] ** 2 + box["z"] ** 2) ** 0.5 or 1.0
     # Fine enough to see holes and bends, coarse enough for big assemblies
-    for factor in (0.001, 0.004, 0.015):
+    for attempt, factor in enumerate((0.001, 0.004, 0.015)):
         deflection = max(diag * factor, 0.01)
+        if attempt:
+            # The mesher keeps a finer mesh that is already there, so without
+            # this the coarser tries changed nothing: a big assembly stayed at
+            # millions of triangles - a 70 MB answer the live server can't send
+            BRepTools.Clean_s(whole)
         BRepMesh_IncrementalMesh(whole, deflection, False, 0.35, True)
         count = 0
         for b in bodies:
@@ -534,11 +541,11 @@ def build_mesh(bodies, whole, face_colors, with_thickness):
                 exp.Next()
         if count <= MAX_TRIANGLES:
             break
-    areas = [_surface_area(b) for b in bodies]
     solid_area = sum(a for a, ok in zip(areas, with_thickness) if ok) or 1.0
     meshes = [
         _mesh_body(
             b,
+            areas[i],
             face_colors[i],
             max(200, round(THICKNESS_SAMPLES * areas[i] / solid_area)) if with_thickness[i] else 0,
         )
@@ -877,6 +884,7 @@ def analyse(path, raw_bytes):
         builder.Add(everything, b["shape"])
     mesh = build_mesh(
         [b["shape"] for b in bodies],
+        [b["surface_mm2"] for b in bodies],
         everything,
         [b["color_of"] for b in bodies],
         # The thickness probe needs a closed solid to come out of again

@@ -180,8 +180,9 @@ def extract_step(file: UploadFile | None = File(None), gzipped: bool = Form(Fals
 
 # --- STEP worker (big files; services/step_jobs.py, backend/step_job.py) ---
 # The page asks whether a worker is set up, sends the compressed file in
-# 16 MB pieces (Cloud Run refuses requests over 32 MB), starts the job and
-# polls until it's done. Without a worker, big files use /api/extract-step.
+# 16 MB pieces (Cloud Run refuses requests over 32 MB), starts the job,
+# polls until it's done, fetches the answer and deletes the job. Without a
+# worker, big files use /api/extract-step.
 
 
 class StepJobBody(BaseModel):
@@ -244,6 +245,33 @@ async def get_step_job(job_id: str):
         return await asyncio.to_thread(step_jobs.job_answer, job_id)
     except Exception as error:  # noqa: BLE001
         print("Reading a STEP job failed:", repr(error))
+        return _job_error(error)
+
+
+# The answer is passed on as the worker stored it (compressed, in 16 MB
+# pieces); the page joins and unpacks it. "identity" keeps the server's
+# gzip layer from compressing it a second time.
+@app.get("/api/step-jobs/{job_id}/result/{index}")
+async def get_step_job_result(job_id: str, index: int):
+    try:
+        data = await asyncio.to_thread(step_jobs.result_part, job_id, index)
+    except Exception as error:  # noqa: BLE001
+        print("Sending a STEP answer failed:", repr(error))
+        return _job_error(error)
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Encoding": "identity", "Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/step-jobs/{job_id}")
+async def finish_step_job(job_id: str):
+    try:
+        await asyncio.to_thread(step_jobs.finish_job, job_id)
+        return {"ok": True}
+    except Exception as error:  # noqa: BLE001
+        print("Deleting a STEP job failed:", repr(error))
         return _job_error(error)
 
 
