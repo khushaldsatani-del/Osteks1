@@ -47,10 +47,10 @@ def _get_client() -> AsyncOpenAI:
 
 
 def _model_name() -> str:
-    return os.environ.get("OPENAI_MODEL", "gpt-5-mini")
+    return os.environ.get("OPENAI_MODEL", "gpt-6.1-terra")
 
 
-# gpt-5-mini is a reasoning model — "thinking" happens as hidden
+# The model is a reasoning model — "thinking" happens as hidden
 # reasoning_tokens drawn from the same completion-token budget as the
 # visible answer, the same trade-off Gemini's thinking_config has. Exposed
 # via env so token spend is tunable without a code change: "minimal" skips
