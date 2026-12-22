@@ -13,7 +13,7 @@ import { useOfferStore, priceForLetter } from "../components/OfferBuilder/state/
 import { emptyKtlPart, emptyOffer, emptyPulverPart, isUntouchedPart, newId } from "../components/OfferBuilder/state/offerState";
 import { pickStepTarget, stepSummary, withoutStepFields } from "../components/OfferBuilder/state/stepParts";
 import { newModelId } from "../components/OfferBuilder/state/stepModelStore";
-import { useStepModels } from "../components/OfferBuilder/state/useStepModels";
+import { useModelsAhead, useStepModels } from "../components/OfferBuilder/state/useStepModels";
 import { OTHER_PROCESS } from "../components/OfferBuilder/state/twinOffer";
 import StepDialog from "../components/OfferBuilder/components/step/StepDialog";
 import { parseNum } from "../components/OfferBuilder/engine/format";
@@ -430,6 +430,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     // "try again" worked: the line about this file is no longer true
     onSaved: (fileName) => setNotice((current) => (current?.key === "step.model.saveFailed" && current.vars.file === fileName ? null : current)),
   });
+  useModelsAhead(stepModels, offer.parts, selected.id);
   // This drop's STEP files: the parts its drawings / email filled (for
   // pairing), how many STEP files, and the parts already given one.
   const stepBatchRef = useRef({ sourceIds: [], count: 0, taken: [] });
