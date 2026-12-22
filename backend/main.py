@@ -26,7 +26,7 @@ from services.memo import TTLCache
 from services.email_extraction import email_images, extract_calculation_from_email, read_email_parts
 from services.email_files import FilesTooBig, email_files
 from services.step_name import step_part_name
-from services import step_guard, step_jobs
+from services import step_guard, step_jobs, step_models
 from services.email_processing import detect_email_kind, parse_email_buffer
 from services.kb_db import init_kb_schema
 from services.openai_client import describe_extraction_error, extract_drawing_info, read_enquiry_from_email
@@ -69,8 +69,11 @@ async def lifespan(app: FastAPI):
     # when that file has changed. It never raises - if it cannot run, the
     # lookup answers from the JSON file directly, so startup never depends on it.
     print("norm_catalog:", await norm_catalog.init_and_sync())
+    # 3D models of STEP files are kept for 30 days (services/step_models.py)
+    models_sweep = asyncio.create_task(step_models.sweep_loop())
     yield
     norms_warmup.cancel()
+    models_sweep.cancel()
     await close_db()
 
 
@@ -273,6 +276,53 @@ async def finish_step_job(job_id: str):
     except Exception as error:  # noqa: BLE001
         print("Deleting a STEP job failed:", repr(error))
         return _job_error(error)
+
+
+# --- Stored 3D models (services/step_models.py) ---
+# The page stores the compressed geometry of each STEP file it read under an
+# id of its own, so the 3D view opens again later - for 30 days.
+_MODEL_STATUS = {"not_found": 404, "expired": 410, "too_big": 413, "damaged": 422}
+
+
+def _model_error(error: Exception) -> JSONResponse:
+    if isinstance(error, step_models.ModelError):
+        return JSONResponse(status_code=_MODEL_STATUS[error.code], content={"error": error.code})
+    # RuntimeError: no bucket / no Google login set up (services/gcs_storage.py);
+    # everything else is the storage failing right now - worth another try
+    if isinstance(error, RuntimeError):
+        return JSONResponse(status_code=503, content={"error": "unavailable"})
+    return JSONResponse(status_code=502, content={"error": "storage"})
+
+
+@app.put("/api/step-models/{model_id}")
+async def put_step_model(model_id: str, request: Request):
+    # read in pieces, so an oversized body is refused before it fills memory
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > step_models.MAX_MODEL_BYTES:
+            return _model_error(step_models.ModelError("too_big"))
+    try:
+        await asyncio.to_thread(step_models.save, model_id, bytes(data))
+        return {"ok": True}
+    except Exception as error:  # noqa: BLE001
+        print("Storing a 3D model failed:", repr(error))
+        return _model_error(error)
+
+
+@app.get("/api/step-models/{model_id}")
+async def get_step_model(model_id: str):
+    try:
+        data = await asyncio.to_thread(step_models.load, model_id)
+    except Exception as error:  # noqa: BLE001
+        print("Loading a 3D model failed:", repr(error))
+        return _model_error(error)
+    # as stored, the page unpacks it ("identity": not compressed again)
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Encoding": "identity", "Cache-Control": "no-store"},
+    )
 
 
 class StepNameBody(BaseModel):

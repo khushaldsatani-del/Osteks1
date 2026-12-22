@@ -805,7 +805,6 @@ const en = {
       "title": "STEP file (3D)",
       "reading": "Reading the STEP file … large files take up to about 30 s",
       "open3d": "Open 3D view",
-      "no3d": "Upload the STEP file again for the 3D view – only the values are saved.",
       "assignTitle": "Please assign",
       "assignHint": "This STEP file matches no drawing. Which part does it belong to?",
       "assignPick": "Choose a part …",
@@ -815,6 +814,27 @@ const en = {
       "useDrawing": "Use the drawing value",
       "useStep": "Use the STEP value",
       "close": "Close"
+    },
+    "model": {
+      "saving": "Saving the 3D model …",
+      "savedUntil": "3D model saved – it is deleted automatically on {date}. The values stay in the offer.",
+      "notSaved": "The 3D model was not saved: {reason} It stays visible until this page is closed.",
+      "saveFailed": "{file}: the 3D model was not saved. {reason} The values are not affected.",
+      "restored": "{file}: the 3D view is back in its part, the values were not changed. Please save the offer.",
+      "never": "No 3D model was saved for this STEP file. Please upload it again – it goes back into this part.",
+      "uploadAgain": "Please upload the STEP file again – it goes back into this part.",
+      "retry": "Try again",
+      "err": {
+        "network": "The server cannot be reached.",
+        "storage": "The storage does not answer right now.",
+        "unavailable": "The storage for 3D models is not available on this server.",
+        "too_big": "The 3D model is too large to be saved.",
+        "damaged": "The 3D model is damaged.",
+        "unsupported": "This browser is too old for it.",
+        "not_found": "The 3D model is no longer stored.",
+        "expired": "The 3D model was deleted automatically after 30 days.",
+        "viewer": "The 3D view could not be started. Please reload the page."
+      }
     },
     "notice": {
       "failed": "{file}: {reason}",

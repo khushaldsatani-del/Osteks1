@@ -149,6 +149,25 @@
   color: var(--muted);
 }
 
+.ob .step-dialog-no3d--problem {
+  color: var(--amber);
+}
+
+.ob .step-model-retry {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--teal-dark);
+  cursor: pointer;
+}
+
+.ob .step-model-retry:hover {
+  text-decoration: underline;
+}
+
 .ob.step-dialog .step-viewer--inline {
   margin-top: 18px;
 }

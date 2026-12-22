@@ -9,7 +9,8 @@ import { sameNumber } from "./emailQuantities";
 // drawing's own values are only compared (a hint when they differ > 2 %).
 
 // What a part keeps of the server's answer: only numbers and names, so a
-// saved offer stays small. The 3D mesh lives in memory only (Documents.jsx).
+// saved offer stays small. The 3D mesh is stored apart from the offer, for
+// 30 days; Work Place adds its `modelId` / `modelAt` (useStepModels.js).
 export function stepSummary(result, fileName) {
   const total = result?.total ?? {};
   const tmap = total.thickness_map;
@@ -143,7 +144,16 @@ const sameFile = (a, b) => {
 };
 const numbersOf = (part) => [part.drawingNo, part.customerArticleNo, part.osteksArticleNo].filter((v) => normId(v));
 
+// The same STEP file read once more. The geometry counts too: a new
+// revision often keeps its file name and must not pass for the old one.
+export const isSameStep = (a, b) => {
+  const near = (x, y) => Math.abs(x - y) <= 1e-3 * Math.max(Math.abs(x), Math.abs(y));
+  return !!a && !!b && a.fileName === b.fileName && near(a.surfaceMm2, b.surfaceMm2) && near(a.volumeMm3, b.volumeMm3);
+};
+
 // The rules agreed with the user, in order:
+//  0. a file uploaded again goes back to the part that has it (for its 3D
+//     view) - after rules 1-3 when a drawing came with it,
 //  1. the same part number in both file names,
 //  2. the number the AI read on the drawing = the STEP's part number,
 //  3. this upload had exactly one drawing (or email part) and one STEP,
@@ -153,6 +163,10 @@ const numbersOf = (part) => [part.drawingNo, part.customerArticleNo, part.osteks
 // `taken`: part ids already given a STEP of this same upload.
 export function pickStepTarget({ parts, openId, fileName, step, batchSourceIds = [], stepCount = 1, taken = [] }) {
   const free = parts.filter((p) => !p.step && !taken.includes(p.id));
+  const having = parts.filter((p) => isSameStep(p.step, step) && !taken.includes(p.id));
+  // copies of a part share the file: the open one is meant, else the first
+  const again = having.find((p) => p.id === openId) ?? having[0];
+  if (again && !batchSourceIds.length) return { id: again.id, rule: "sameFile" };
   const one = (list) => (list.length === 1 ? list[0].id : null);
 
   const byFile = one(free.filter((p) => p.extraction?.fileName && sameFile(p.extraction.fileName, fileName)));
@@ -165,6 +179,8 @@ export function pickStepTarget({ parts, openId, fileName, step, batchSourceIds =
   if (batchSourceIds.length === 1 && stepCount === 1 && free.some((p) => p.id === batchSourceIds[0])) {
     return { id: batchSourceIds[0], rule: "onePair" };
   }
+
+  if (again) return { id: again.id, rule: "sameFile" };
 
   if (!batchSourceIds.length) {
     const open = free.find((p) => p.id === openId);

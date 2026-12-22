@@ -2,7 +2,7 @@ import { DEFAULT_SETTINGS } from "../engine/defaults";
 import { todayIso } from "../engine/format";
 import { withAutoSurface } from "./autoSurface";
 import { matchEmailItems, matchEmailQuantities } from "./emailQuantities";
-import { stepFill, stepWeight, withStep } from "./stepParts";
+import { isSameStep, stepFill, stepWeight, withStep } from "./stepParts";
 import { partFromExtraction } from "./fromExtraction";
 import { OTHER_PROCESS, syncTwins } from "./twinOffer";
 
@@ -240,6 +240,15 @@ export function reducer(state, action) {
       }
       const parts = o.parts.map((p) => (p.id === action.id ? withStep(process, p, action.step, settings, opts) : p));
       return { ...state, offers: { ...state.offers, [process]: { ...o, parts } } };
+    }
+    case "stepModel": {
+      // the same STEP file read again: only its 3D model is new. Every part
+      // with that file gets it, in both offers at once - so the twins stay
+      // equal and no value typed in either offer is filled anew
+      const { modelId, modelAt } = action.step;
+      const renew = (p) => (isSameStep(p.step, action.step) ? { ...p, step: { ...p.step, modelId, modelAt } } : p);
+      const offers = Object.fromEntries(Object.entries(state.offers).map(([key, o]) => [key, { ...o, parts: o.parts.map(renew) }]));
+      return { ...state, offers };
     }
     case "assignStep": {
       // "Please assign": the STEP of part `from` goes into part `to`, and

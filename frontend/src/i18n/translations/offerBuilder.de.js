@@ -804,7 +804,6 @@ const de = {
       "title": "STEP-Datei (3D)",
       "reading": "STEP-Datei wird gelesen … große Dateien dauern bis ca. 30 s",
       "open3d": "3D-Ansicht öffnen",
-      "no3d": "Für die 3D-Ansicht die STEP-Datei erneut hochladen – gespeichert werden nur die Werte.",
       "assignTitle": "Bitte zuordnen",
       "assignHint": "Diese STEP-Datei passt zu keiner Zeichnung. Zu welchem Teil gehört sie?",
       "assignPick": "Teil wählen …",
@@ -814,6 +813,27 @@ const de = {
       "useDrawing": "Zeichnungswert übernehmen",
       "useStep": "STEP-Wert übernehmen",
       "close": "Schließen"
+    },
+    "model": {
+      "saving": "3D-Modell wird gespeichert …",
+      "savedUntil": "3D-Modell gespeichert – wird am {date} automatisch gelöscht. Die Werte bleiben im Angebot.",
+      "notSaved": "Das 3D-Modell wurde nicht gespeichert: {reason} Es bleibt sichtbar, bis diese Seite geschlossen wird.",
+      "saveFailed": "{file}: Das 3D-Modell wurde nicht gespeichert. {reason} Die Werte sind nicht betroffen.",
+      "restored": "{file}: Die 3D-Ansicht ist wieder im Teil, die Werte wurden nicht geändert. Bitte das Angebot speichern.",
+      "never": "Zu dieser STEP-Datei ist kein 3D-Modell gespeichert. Bitte erneut hochladen – sie kommt wieder in dieses Teil.",
+      "uploadAgain": "Bitte die STEP-Datei erneut hochladen – sie kommt wieder in dieses Teil.",
+      "retry": "Erneut versuchen",
+      "err": {
+        "network": "Der Server ist nicht erreichbar.",
+        "storage": "Der Speicher antwortet gerade nicht.",
+        "unavailable": "Der Speicher für 3D-Modelle ist auf diesem Server nicht verfügbar.",
+        "too_big": "Das 3D-Modell ist zu groß zum Speichern.",
+        "damaged": "Das 3D-Modell ist beschädigt.",
+        "unsupported": "Dieser Browser ist dafür zu alt.",
+        "not_found": "Das 3D-Modell ist nicht mehr gespeichert.",
+        "expired": "Das 3D-Modell wurde nach 30 Tagen automatisch gelöscht.",
+        "viewer": "Die 3D-Ansicht konnte nicht gestartet werden. Bitte die Seite neu laden."
+      }
     },
     "notice": {
       "failed": "{file}: {reason}",

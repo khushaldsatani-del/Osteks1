@@ -12,6 +12,8 @@ import OfferErrorBoundary from "../components/OfferBuilder/OfferErrorBoundary";
 import { useOfferStore, priceForLetter } from "../components/OfferBuilder/state/useOfferStore";
 import { emptyKtlPart, emptyOffer, emptyPulverPart, isUntouchedPart, newId } from "../components/OfferBuilder/state/offerState";
 import { pickStepTarget, stepSummary, withoutStepFields } from "../components/OfferBuilder/state/stepParts";
+import { newModelId } from "../components/OfferBuilder/state/stepModelStore";
+import { useStepModels } from "../components/OfferBuilder/state/useStepModels";
 import { OTHER_PROCESS } from "../components/OfferBuilder/state/twinOffer";
 import StepDialog from "../components/OfferBuilder/components/step/StepDialog";
 import { parseNum } from "../components/OfferBuilder/engine/format";
@@ -420,11 +422,14 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
   };
 
   // ---------- STEP (3D) files - read without AI ----------
-  // The full answer per part (with the 3D mesh) stays in this browser tab
-  // only; the part keeps just the numbers, so a saved offer stays small.
-  // After a reload the values are there, the 3D view needs the file again.
-  const stepViewerRef = useRef(new Map());
-  const [, setStepViewerVersion] = useState(0);
+  // The part keeps just the numbers, so a saved offer stays small; the 3D
+  // model is stored on the server for 30 days as soon as the file is read
+  // (not only with Save - the draft in this browser survives a reload too).
+  const stepModels = useStepModels({
+    onSaveFailed: (fileName, code) => setNotice({ key: "step.model.saveFailed", vars: { file: fileName, reason: t(`step.model.err.${code}`) } }),
+    // "try again" worked: the line about this file is no longer true
+    onSaved: (fileName) => setNotice((current) => (current?.key === "step.model.saveFailed" && current.vars.file === fileName ? null : current)),
+  });
   // This drop's STEP files: the parts its drawings / email filled (for
   // pairing), how many STEP files, and the parts already given one.
   const stepBatchRef = useRef({ sourceIds: [], count: 0, taken: [] });
@@ -437,7 +442,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     const proc = stateRef.current.process;
     const o = stateRef.current.offers[proc];
     const batch = stepBatchRef.current;
-    const step = stepSummary(result, fileName);
+    const step = { ...stepSummary(result, fileName), modelId: newModelId(), modelAt: new Date().toISOString() };
     const target = pickStepTarget({
       parts: o.parts,
       // a new offer has no selection yet - its first part is the open one
@@ -449,11 +454,13 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
       taken: batch.taken,
     });
     const id = target.id ?? newId();
-    if (target.id) dispatch({ type: "applyStep", process: proc, id, step });
+    if (target.rule === "sameFile") {
+      dispatch({ type: "stepModel", step });
+      setNotice({ key: "step.model.restored", vars: { file: fileName } });
+    } else if (target.id) dispatch({ type: "applyStep", process: proc, id, step });
     else dispatch({ type: "applyStep", process: proc, id: null, partId: id, step, unassigned: !!target.unassigned });
     batch.taken.push(id);
-    stepViewerRef.current.set(id, result);
-    setStepViewerVersion((v) => v + 1);
+    stepModels.add(step.modelId, result, fileName);
     // a drop of STEP files only opens its first part; with drawings the
     // first drawing's tab is already open
     if (index === 0 && !batch.sourceIds.length) dispatch({ type: "select", id });
@@ -735,7 +742,7 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
     setLayer(null);
     setStepWindow(null);
     setHydrating(false);
-    stepViewerRef.current.clear();
+    stepModels.clear();
     stepBatchRef.current = { sourceIds: [], count: 0, taken: [] };
     batchTargetsRef.current = [];
     emailQuantitiesRef.current = null;
@@ -802,13 +809,9 @@ const Documents = ({ onDocumentsChanged, openDocumentId, onTestReportCreated }) 
           parts={offer.parts}
           settings={state.settings[process]}
           startId={stepWindow}
-          // the twin in the other offer shows the same 3D view
-          viewerDataOf={(id) => stepViewerRef.current.get(id) ?? stepViewerRef.current.get(findPart(id)?.twinId) ?? null}
+          models={stepModels}
           onPart={(id, changes) => updatePart(id, changes)}
-          onAssign={(from, to) => {
-            stepViewerRef.current.set(to, stepViewerRef.current.get(from));
-            dispatch({ type: "assignStep", from, to });
-          }}
+          onAssign={(from, to) => dispatch({ type: "assignStep", from, to })}
           onKeep={(id) => dispatch({ type: "keepStep", id })}
           onClose={() => setStepWindow(null)}
         />
